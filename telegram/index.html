@@ -1,0 +1,2019 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>TimeCash</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+/* ===== Telegram Mini App: хмарне сховище Telegram (CloudStorage) ===== */
+window.TGAPP = (window.Telegram && Telegram.WebApp && Telegram.WebApp.initData) ? Telegram.WebApp : null;
+(function () {
+  const TG = window.TGAPP;
+  const KEYS = ['hoursData', 'hoursExpenses', 'hoursIncomes', 'hoursSavings', 'hoursTrades', 'hoursDebts', 'hoursSettings', 'lang', 'theme'];
+  const CS = TG && TG.isVersionAtLeast && TG.isVersionAtLeast('6.9') ? TG.CloudStorage : null;
+  const CHUNK = 4000;
+  const call = (fn, ...a) => new Promise(res => { try { fn.call(CS, ...a, (err, v) => res(err ? null : v)); } catch (e) { res(null); } });
+  const timers = {};
+  let ready = false;
+  async function saveKey(k) {
+    const v = localStorage.getItem(k);
+    const keys = (await call(CS.getKeys)) || [];
+    const old = keys.filter(x => x.startsWith(k + '_') && /_\d+$/.test(x));
+    if (v === null) { await call(CS.removeItems, old.concat([k + '_n'])); return; }
+    const parts = [];
+    for (let i = 0; i < v.length; i += CHUNK) parts.push(v.slice(i, i + CHUNK));
+    if (!parts.length) parts.push('');
+    for (let i = 0; i < parts.length; i++) await call(CS.setItem, k + '_' + i, parts[i]);
+    await call(CS.setItem, k + '_n', String(parts.length));
+    const extra = old.filter(x => Number(x.slice(k.length + 1)) >= parts.length);
+    if (extra.length) await call(CS.removeItems, extra);
+  }
+  function schedule(k) {
+    if (!CS || !ready || !KEYS.includes(k)) return;
+    clearTimeout(timers[k]);
+    timers[k] = setTimeout(() => saveKey(k), 700);
+  }
+  const origSet = Storage.prototype.setItem, origRemove = Storage.prototype.removeItem;
+  Storage.prototype.setItem = function (k, v) { origSet.call(this, k, v); if (this === window.localStorage) schedule(k); };
+  Storage.prototype.removeItem = function (k) { origRemove.call(this, k); if (this === window.localStorage) schedule(k); };
+  async function load() {
+    const keys = (await call(CS.getKeys)) || [];
+    const present = KEYS.filter(k => keys.includes(k + '_n'));
+    if (!present.length) { // перший запуск: віддати в хмару те, що вже є на пристрої
+      ready = true; KEYS.forEach(k => { if (localStorage.getItem(k) !== null) saveKey(k); }); return;
+    }
+    const counts = (await call(CS.getItems, present.map(k => k + '_n'))) || {};
+    for (const k of present) {
+      const n = Number(counts[k + '_n']) || 0;
+      const names = Array.from({ length: n }, (_, i) => k + '_' + i);
+      const vals = n ? ((await call(CS.getItems, names)) || {}) : {};
+      if (names.every(x => typeof vals[x] === 'string')) origSet.call(localStorage, k, names.map(x => vals[x]).join(''));
+    }
+    ready = true;
+  }
+  window.TG_BOOT = function (start) {
+    if (TG) { try { TG.ready(); TG.expand(); } catch (e) {} }
+    if (!CS) { start(); return; }
+    let done = false;
+    const go = () => { if (!done) { done = true; ready = true; start(); } };
+    setTimeout(go, 5000); // не чекати хмару вічно
+    load().then(go, go);
+  };
+})();
+</script>
+
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --card: #ffffff;
+    --soft: #eef0f3;
+    --text: #15181d;
+    --muted: #5b6270;
+    --border: #e6e8ec;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, .12);
+    --green: #15803d;
+    --red: #dc2626;
+    --orange: #c2410c;
+    --header: #f1f3f5;
+    --header-text: #5b6270;
+  }
+  [data-theme="dark"] {
+    --bg: #111317;
+    --card: #1c1f25;
+    --soft: #262a31;
+    --text: #f2f3f5;
+    --muted: #a0a6b1;
+    --border: #2e333b;
+    --green: #4ade80;
+    --red: #f87171;
+    --orange: #fb923c;
+    --header: #262a31;
+    --header-text: #a0a6b1;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; }
+  body {
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    transition: background .2s, color .2s;
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
+  }
+  button { font-family: inherit; }
+  /* Top bar */
+  .topbar {
+    position: sticky; top: 0; z-index: 20;
+    background: var(--bg);
+    padding: 12px 16px 10px;
+    padding-top: calc(14px + env(safe-area-inset-top));
+    display: flex; align-items: center; gap: 6px;
+  }
+  .topbar h1 { margin: 0; font-size: 1.6rem; font-weight: 700; letter-spacing: -.02em; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .icon-btn { border: none; background: var(--card); color: var(--text); border-radius: 12px; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; }
+  .icon-btn svg { width: 20px; height: 20px; }
+  #backBtn { background: transparent; margin-left: -8px; }
+  .month-nav { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .month-nav span { font-size: .95rem; font-weight: 600; padding: 0 4px; text-transform: capitalize; min-width: 64px; text-align: center; }
+  .container { padding: 4px 16px 88px; width: 100%; max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  /* Segmented control */
+  .view-switch { display: flex; background: var(--soft); border-radius: 12px; padding: 3px; gap: 2px; }
+  .view-switch button { flex: 1; border: none; background: transparent; height: 38px; border-radius: 9px; font-weight: 500; font-size: .9rem; cursor: pointer; color: var(--muted); }
+  .view-switch button.active { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  /* Stats */
+  .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .stat { background: var(--card); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; border: none; text-align: left; color: var(--text); }
+  .stat span { font-size: .75rem; color: var(--muted); }
+  .stat b { font-size: 1.15rem; font-weight: 700; overflow-wrap: anywhere; }
+  .stat small { font-size: .75rem; color: var(--muted); }
+  button.stat { cursor: pointer; font: inherit; }
+  .goal-bar { height: 6px; border-radius: 3px; background: var(--soft); overflow: hidden; margin-top: 6px; }
+  .goal-bar i { display: block; height: 6px; background: var(--accent); border-radius: 3px; }
+  /* Month calendar */
+  .cal { background: var(--card); border-radius: 20px; padding: 14px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+  .cal-wd { text-align: center; font-size: .72rem; font-weight: 600; color: var(--muted); text-transform: capitalize; }
+  .cal-day { height: 52px; border-radius: 10px; border: 2px solid transparent; background: transparent; color: var(--text); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; cursor: pointer; padding: 0; font: inherit; position: relative; }
+  .cal-day .n { font-size: .9rem; font-weight: 600; }
+  .cal-day .h { font-size: .66rem; font-weight: 700; color: var(--accent); }
+  .cal-day.worked { background: var(--accent-soft); }
+  .cal-day.weekend .n { color: var(--muted); }
+  .cal-day.today { border-color: var(--accent); }
+  .cal-day .dot { position: absolute; top: 5px; right: 6px; width: 5px; height: 5px; border-radius: 3px; background: var(--orange); }
+  /* Lists */
+  .list { background: var(--card); border-radius: 16px; overflow: hidden; }
+  .list-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; min-height: 58px; border: none; border-bottom: 1px solid var(--border); background: transparent; width: 100%; text-align: left; color: var(--text); font: inherit; cursor: pointer; }
+  .list-row:last-child { border-bottom: none; }
+  .list-row .main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .list-row .main b { font-size: .95rem; font-weight: 600; }
+  .list-row .main small { font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
+  .list-row .side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; white-space: nowrap; }
+  .list-row .side b { font-size: .95rem; }
+  .list-row .side small { font-size: .8rem; color: var(--muted); }
+  .list-row.today .main small { color: var(--accent); }
+  .list-row .chev { color: var(--muted); flex-shrink: 0; }
+  .sec-title { font-size: .78rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 4px 4px 0; }
+  /* Inputs */
+  input[type="time"], input[type="text"], input[type="number"], input[type="date"], select {
+    font-family: inherit; font-size: 1rem; color: var(--text); background: var(--soft);
+    border: 1px solid transparent; border-radius: 10px; padding: 10px; min-height: 44px; width: 100%;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); background: var(--card); }
+  input.money:disabled { opacity: .6; border: 1px dashed var(--border); }
+  /* Summary / export */
+  .summary { background: var(--card); border-radius: 16px; padding: 16px; text-align: center; }
+  .summary strong { font-size: 1.4rem; }
+  .earn-line { margin-top: 6px; font-size: 1.05rem; font-weight: 600; color: var(--green); }
+  .export-row { display: flex; gap: 10px; }
+  .export { flex: 1; min-height: 48px; padding: 12px; background: var(--card); color: var(--text); border: none; border-radius: 14px; font-weight: 600; font-size: .95rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .export svg { width: 18px; height: 18px; }
+  /* Cards / forms */
+  .wrap { width: 100%; display: flex; flex-direction: column; gap: 14px; }
+  .card { background: var(--card); border-radius: 16px; padding: 16px; }
+  .card-title { font-weight: 600; margin-bottom: 10px; }
+  .row { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .row input { flex: 1; min-width: 110px; }
+  .field { display: block; margin-bottom: 8px; }
+  .btn { width: 100%; min-height: 48px; padding: 12px; color: #fff; background: var(--accent); border: none; border-radius: 12px; font-weight: 600; cursor: pointer; font-size: 1rem; }
+  .btn.ghost { background: var(--soft); color: var(--text); }
+  .list-head { padding: 12px 16px; font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; background: var(--header); color: var(--header-text); }
+  .list-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--border); gap: 8px; }
+  .list-item:last-child { border-bottom: none; }
+  .list-item .sub { font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+  .del { background: none; border: none; color: var(--muted); font-size: 1.1rem; cursor: pointer; min-width: 44px; min-height: 44px; }
+  .grid4 { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1fr; gap: 4px; padding: 10px 16px; font-size: 0.88rem; align-items: center; border-bottom: 1px solid var(--border); }
+  .grid4.head { background: var(--header); color: var(--header-text); font-size: 0.75rem; font-weight: 600; border: none; }
+  .empty { padding: 20px 16px; text-align: center; color: var(--muted); }
+  .green { color: var(--green); } .red { color: var(--red); } .orange { color: var(--orange); }
+  .fl { display: flex; flex-direction: column; flex: 1; min-width: 90px; font-size: .75rem; color: var(--muted); gap: 4px; }
+  .fl input, .fl select { width: 100%; }
+  .preview { text-align: center; font-weight: 700; margin: 4px 0 10px; }
+  .sum-line { display: flex; justify-content: space-between; padding: 4px 0; font-size: .95rem; }
+  .hero { display: flex; flex-direction: column; gap: 2px; }
+  .hero span { font-size: .85rem; color: var(--muted); }
+  .hero b { font-size: 2rem; font-weight: 700; letter-spacing: -.02em; }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  .pair div { background: var(--soft); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+  .pair span { font-size: .78rem; color: var(--muted); }
+  .pair b { font-size: 1.05rem; }
+  .link-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .link-card { background: var(--card); border: none; border-radius: 16px; padding: 14px; min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+  .link-card svg { width: 20px; height: 20px; color: var(--muted); flex-shrink: 0; }
+  .table-wrap { width: 100%; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); }
+  th, td { padding: 10px 6px; text-align: center; border-bottom: 1px solid var(--border); font-size: 0.88rem; }
+  th { background: var(--header); color: var(--header-text); font-weight: 600; font-size: 0.75rem; }
+  .debt-table td, .debt-table th { padding: 8px 4px; font-size: .8rem; }
+  .debt-table td:first-child, .debt-table th:first-child { padding-left: 12px; text-align: left; }
+  .debt-table .acts { display: flex; flex-direction: column; align-items: center; }
+  .debt-table small { color: var(--muted); }
+  .debt-table td.l { text-align: left; overflow-wrap: anywhere; }
+  .act { background: none; border: none; cursor: pointer; font-size: 1.1rem; min-width: 40px; min-height: 40px; }
+  /* Year view */
+  .months { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .month-card { background: var(--card); border-radius: 14px; padding: 12px 8px; text-align: center; border: 2px solid transparent; cursor: pointer; color: var(--text); font: inherit; }
+  .month-card.current { border-color: var(--accent); }
+  /* Settings screen */
+  .chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  #accentColors { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .chips button { min-height: 44px; padding: 8px; border: none; background: var(--soft); color: var(--text); border-radius: 10px; cursor: pointer; font-weight: 500; font-size: .9rem; }
+  .chips button.active { background: var(--accent); color: #fff; font-weight: 600; }
+  #accentColors button { color: transparent; border: 3px solid transparent; }
+  #accentColors button.active { border-color: var(--text); color: #fff; }
+  .set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 54px; padding: 10px 16px; border: none; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 1rem; text-align: left; cursor: pointer; }
+  .set-row:last-child { border-bottom: none; }
+  .set-row small { color: var(--muted); font-size: .88rem; white-space: nowrap; }
+  .set-row.danger { color: var(--red); }
+  .set-label { font-weight: 600; font-size: .9rem; margin-bottom: 10px; }
+  .version { text-align: center; color: var(--muted); font-size: .8rem; padding: 4px 0 8px; }
+  /* Bottom tab bar */
+  .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: var(--card); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 6px 8px calc(8px + env(safe-area-inset-bottom)); }
+  .tabbar button { border: none; background: none; color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px; font-size: .75rem; font-weight: 500; cursor: pointer; }
+  .tabbar button svg { width: 24px; height: 24px; }
+  .tabbar button.active { color: var(--accent); font-weight: 600; }
+  .fab { position: fixed; right: 20px; bottom: calc(92px + env(safe-area-inset-bottom)); z-index: 25; width: 60px; height: 60px; border-radius: 20px; border: none; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(0,0,0,.22); cursor: pointer; }
+  .fab svg { width: 26px; height: 26px; }
+  /* Modal & sheet & toast */
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 80; display: none; align-items: center; justify-content: center; padding: 16px; }
+  .modal.open { display: flex; }
+  .modal-box { background: var(--card); border-radius: 20px; padding: 20px; width: 100%; max-width: 380px; max-height: 92vh; overflow-y: auto; }
+  .modal-box h3 { margin: 0 0 12px; }
+  .modal-box label { display: block; font-size: 0.85rem; color: var(--muted); margin: 10px 0 4px; }
+  .modal-box label.chk { display: flex; align-items: center; gap: 10px; font-size: .95rem; color: var(--text); margin: 12px 0 4px; cursor: pointer; }
+  .chk input { width: 22px; height: 22px; min-height: 0; accent-color: var(--accent); }
+  .rem-box { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .modal-actions { display: flex; gap: 8px; margin-top: 18px; }
+  .modal-actions button { flex: 1; min-height: 48px; padding: 12px; border: none; border-radius: 12px; font-weight: 600; cursor: pointer; font-size: 1rem; }
+  .hist { margin-top: 14px; max-height: 180px; overflow-y: auto; }
+  .hist-item { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--border); font-size: .9rem; }
+  .modal.sheet { align-items: flex-end; padding: 0; }
+  .modal.sheet .modal-box { max-width: 640px; border-radius: 22px 22px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); max-height: 94vh; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .grid2 label, .grid3 label { margin-top: 0 !important; }
+  .day-sum { display: flex; justify-content: space-between; align-items: center; background: var(--soft); border-radius: 12px; padding: 12px 14px; margin-top: 12px; }
+  .day-sum b { font-size: 1.2rem; }
+  #toast { position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: rgba(30,30,30,.92); color: #fff; padding: 10px 16px; border-radius: 20px; font-size: .9rem; z-index: 90; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; text-align: center; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <button class="icon-btn" id="backBtn" aria-label="Back" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <h1 id="weekTitle"></h1>
+  <div class="month-nav" id="monthNav">
+    <button class="icon-btn" id="prevWeek" aria-label="Previous"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <span id="monthLabel"></span>
+    <button class="icon-btn" id="nextWeek" aria-label="Next"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+  </div>
+</header>
+
+<main class="container">
+  <div class="view-switch" id="viewSwitch">
+    <button class="active" id="monthView"></button>
+    <button id="listView"></button>
+    <button id="summaryView"></button>
+  </div>
+
+  <div class="stats" id="statsBox">
+    <div class="stat"><span id="stHoursLbl"></span><b id="periodTotal">00:00</b><div class="goal-bar"><i id="goalFill" style="width:0%"></i></div></div>
+    <div class="stat"><span id="stEarnLbl"></span><b id="periodEarned" class="green">—</b><small id="periodSpent"></small></div>
+    <button class="stat" id="rateEditBtn"><span id="rateQuickLbl"></span><b id="rateShown">—</b></button>
+  </div>
+
+  <div id="tableContainer"></div>
+  <div id="listContainer" style="display:none"></div>
+  <div id="calendarContainer" style="display:none"></div>
+  <div class="link-cards" id="finLinks" style="display:none">
+    <button class="link-card" id="tradeBtn"></button>
+    <button class="link-card" id="debtsBtn"></button>
+  </div>
+  <div id="expensesContainer" style="display:none"></div>
+  <div id="tradeContainer" style="display:none"></div>
+  <div id="debtsContainer" style="display:none"></div>
+
+  <div id="settingsContainer" style="display:none" class="wrap">
+    <div class="card"><div class="set-label" id="langLabel"></div>
+      <div class="chips">
+        <button data-lang="uk">Укр</button><button data-lang="en">EN</button><button data-lang="ru">Рус</button>
+        <button data-lang="cs">CZ</button><button data-lang="sk">SK</button><button data-lang="pl">PL</button>
+      </div></div>
+    <div class="card"><div class="set-label" id="themeLabel"></div>
+      <div class="chips theme-btns">
+        <button data-theme="light" aria-label="Light"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+        <button data-theme="dark" aria-label="Dark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+        <button data-theme="auto">Auto</button>
+      </div>
+      <div class="set-label" id="currencyLabel" style="margin-top:16px"></div>
+      <div class="chips" id="currencyBtns">
+        <button data-cur="UAH">₴</button><button data-cur="USD">$</button><button data-cur="EUR">€</button>
+        <button data-cur="CZK">Kč</button><button data-cur="GBP">£</button><button data-cur="PLN">zł</button>
+      </div>
+      <div class="set-label" id="accentLabel" style="margin-top:16px"></div>
+      <div class="chips" id="accentColors">
+        <button data-color="#2563eb" style="background:#2563eb" aria-label="Blue">●</button>
+        <button data-color="#16a34a" style="background:#16a34a" aria-label="Green">●</button>
+        <button data-color="#ea580c" style="background:#ea580c" aria-label="Orange">●</button>
+        <button data-color="#dc2626" style="background:#dc2626" aria-label="Red">●</button>
+        <button data-color="#9333ea" style="background:#9333ea" aria-label="Purple">●</button>
+        <button data-color="#4f46e5" style="background:#4f46e5" aria-label="Indigo">●</button>
+      </div></div>
+    <div class="list">
+      <button class="set-row" id="settingsBtn"><span id="setRateLbl"></span><small id="setRateVal"></small></button>
+      <button class="set-row" id="remRowBtn"><span id="setRemLbl"></span><small id="setRemVal"></small></button>
+    </div>
+    <div class="list">
+      <button class="set-row" id="exportMenuBtn"></button>
+      <button class="set-row" id="pdfBtn"></button>
+      <button class="set-row" id="backupBtn"></button>
+      <button class="set-row" id="restoreBtn"></button>
+    </div>
+    <div class="list" id="billingList">
+      <button class="set-row" id="subBtn" style="color:var(--accent);font-weight:600"></button>
+      <button class="set-row" id="restorePurchasesBtn"></button>
+    </div>
+    <div class="list">
+      <button class="set-row" id="privacyBtn"></button>
+      <button class="set-row danger" id="deleteAllBtn"></button>
+    </div>
+    <div class="version">TimeCash 1.1 · Telegram</div>
+    <input type="file" id="restoreFile" accept="application/json,.json" style="display:none">
+  </div>
+
+  <div class="export-row" id="exportRow">
+    <button class="export" id="exportBtn"></button>
+    <button class="export" id="pdfExportBtn"></button>
+  </div>
+</main>
+
+<button class="fab" id="fabAdd" aria-label="Add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+
+<nav class="tabbar" id="tabbar">
+  <button id="hoursBtn" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="tabHoursLbl"></span></button>
+  <button id="expensesBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 15h2"/></svg><span id="tabFinLbl"></span></button>
+  <button id="settingsTab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span id="tabSetLbl"></span></button>
+</nav>
+
+<div class="modal sheet" id="dayModal">
+  <div class="modal-box" role="dialog" aria-labelledby="dayTitle">
+    <h3 id="dayTitle"></h3>
+    <label id="dayDateLbl" for="dayDate"></label>
+    <input type="date" id="dayDate">
+    <div class="grid3" style="margin-top:12px">
+      <label class="fl"><span id="dStartLbl"></span><input type="time" id="dStart"></label>
+      <label class="fl"><span id="dEndLbl"></span><input type="time" id="dEnd"></label>
+      <label class="fl"><span id="dBreakLbl"></span><input type="time" id="dBreak"></label>
+    </div>
+    <div class="day-sum"><span id="dPeriod">00:00</span><b id="dEarned" class="green"></b></div>
+    <div class="grid2" style="margin-top:12px">
+      <label class="fl"><span id="dIncLbl"></span><input class="money" type="number" step="any" min="0" inputmode="decimal" id="dInc" placeholder="0"></label>
+      <label class="fl"><span id="dExpLbl"></span><input class="money" type="number" step="any" min="0" inputmode="decimal" id="dExp" placeholder="0"></label>
+    </div>
+    <div id="dMulti" style="display:none;font-size:.8rem;color:var(--muted);margin-top:6px"></div>
+    <label id="dNoteLbl" for="dNote"></label>
+    <input type="text" id="dNote" maxlength="200">
+    <div class="modal-actions">
+      <button id="dClear" style="background:var(--soft);color:var(--red)"></button>
+      <button id="dCancel" style="background:var(--soft);color:var(--text)"></button>
+      <button id="dSave" style="background:var(--accent);color:#fff"></button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="settingsModal">
+  <div class="modal-box">
+    <h3 id="setTitle"></h3>
+    <label id="rateLbl" for="rateInput"></label>
+    <input class="field" type="number" step="any" min="0" inputmode="decimal" id="rateInput">
+    <label id="fromLbl" for="rateFrom"></label>
+    <input class="field" type="date" id="rateFrom">
+    <div style="font-size:.8rem;color:var(--muted);margin:-2px 0 4px" id="rateHint"></div>
+    <label id="goalLbl" for="goalInput"></label>
+    <input class="field" type="number" step="any" min="0" inputmode="decimal" id="goalInput">
+    <div class="rem-box">
+      <label class="chk"><input type="checkbox" id="remOn"><span id="remOnLbl"></span></label>
+      <div id="remOpts">
+        <label for="remTime" id="remTimeLbl"></label>
+        <input class="field" type="time" id="remTime" value="19:30">
+        <label class="chk"><input type="checkbox" id="remWork" checked><span id="remWorkLbl"></span></label>
+      </div>
+    </div>
+    <div class="hist" id="rateHistory"></div>
+    <div class="modal-actions">
+      <button id="setCancel" style="background:var(--soft);color:var(--text)"></button>
+      <button id="setSave" style="background:var(--accent);color:#fff"></button>
+    </div>
+  </div>
+</div>
+<div class="modal" id="privacyModal">
+  <div class="modal-box">
+    <h3 id="privTitle"></h3>
+    <p id="privText" style="white-space:pre-line;font-size:.9rem;line-height:1.5;margin:0"></p>
+    <div class="modal-actions"><button id="privClose" style="background:var(--accent);color:#fff"></button></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+TG_BOOT(function startApp() {
+/* ============ i18n ============ */
+const i18n = {
+  uk: {
+    title: 'TimeCash', week: 'Тиждень', month: 'Місяць', summary: 'Підсумок', day: 'День',
+    arrival: 'Прибуття', departure: 'Відправлення', break: 'Перерва', period: 'Період', note: 'Примітка',
+    total: 'Всього за період:', export: 'Експорт CSV', exportPdf: 'Експорт PDF', menu: 'Меню', lang: 'Мова', theme: 'Тема',
+    monthSummary: 'Підсумок року', currency: 'Валюта', expenses: 'Фінанси', settings: 'Налаштування',
+    backup: 'Резервна копія', restore: 'Відновити з копії',
+    earned: 'Заробіток', save: 'Зберегти', date: 'Дата', income: 'Дохід', difference: 'Різниця',
+    addIncome: 'Додати дохід', addExpense: 'Додати витрату', amount: 'Сума', notePlaceholder: 'Примітка', category: 'Категорія',
+    noData: 'Немає даних за цей місяць', recordedExpenses: 'Записані витрати', recordedIncomes: 'Записані доходи', recordedSavings: 'Відкладено',
+    add: 'Додати', noExpenses: 'Немає записаних витрат', differenceLabel: 'Різниця (дохід − витрати)',
+    incomeLabel: 'Дохід', expenseLabel: 'Витрати', savedLabel: 'Відкладено',
+    setAside: 'Відкласти гроші', setAsideBtn: 'Відкласти', forWhat: 'На що', accentColor: 'Колір акценту',
+    other: 'Інше', enterDateAmount: 'Введіть дату і суму', enterAmount: 'Введіть суму',
+    expenseSaved: 'Витрату збережено', incomeSaved: 'Дохід збережено', asideSaved: 'Гроші відкладено', currencySaved: 'Валюту змінено',
+    hourlyRate: 'Погодинна ставка', goalHours: 'Ціль годин на місяць', cancel: 'Скасувати', hoursShort: 'г',
+    yearTotal: 'Всього за рік', report: 'Звіт за', hours: 'Години', noDataShort: 'Немає даних', totalHours: 'Всього годин',
+    subActive: 'У вас вже є підписка!',subDone: 'Підписку активовано!',
+    reminderTitle: 'TimeCash', reminderBody: 'Не забудьте відмітити години за сьогодні!',
+    backupDone: 'Копію збережено', restoreConfirm: 'Замінити поточні дані даними з копії?', restoreOk: 'Дані відновлено', restoreBad: 'Некоректний файл копії',
+    storageError: 'Не вдалося зберегти дані', exportDone: 'Файл збережено', exportFail: 'Не вдалося зберегти файл', pluginMissing: 'Для збереження на пристрої потрібні плагіни Filesystem і Share',
+    restorePurchases: 'Відновити покупки', purchaseRestored: 'Підписку відновлено', purchaseNone: 'Активних покупок не знайдено', purchaseUnavailable: 'Покупки поки недоступні в цій версії', purchaseFail: 'Не вдалося відновити покупки',
+    subscribe: 'Підписка Premium',
+    privacy: 'Політика конфіденційності',
+    privacyTitle: 'Конфіденційність',
+    close: 'Закрити',
+    deleteAll: 'Видалити всі дані',
+    deleteConfirm: 'Видалити ВСІ дані (години, доходи, витрати, налаштування)? Це неможливо скасувати.',
+    deleteDone: 'Усі дані видалено',
+    privacyText: 'TimeCash зберігає всі ваші дані (години, доходи, витрати, налаштування) лише на вашому пристрої.\n\nДодаток не потребує облікового запису, не збирає, не передає третім особам і не продає жодних особистих даних.\n\nРезервні копії та звіти ви зберігаєте і надсилаєте самостійно. Видалення додатка або кнопка «Видалити всі дані» остаточно стирає ваші дані.',
+    perHour: '/год',
+    effectiveFrom: 'Діє з', rateHistory: 'Історія ставок', fromStart: 'з початку', rateHint: 'Порожня дата = діє з самого початку. Попередні дні лишаються зі старою ставкою.', rateSaved: 'Ставку збережено',
+    tradeTitle: 'Торгівля',
+    tradeAddTitle: 'Додати товар / продаж',
+    itemName: 'Товар',
+    qty: 'К-сть',
+    buyPrice: 'Ціна купівлі (за од.)',
+    sellPrice: 'Ціна продажу (за од.)',
+    deliveryCost: 'Доставка',
+    adsCost: 'Реклама',
+    otherCost: 'Інші витрати',
+    netProfit: 'Чистий прибуток',
+    revenue: 'Виручка',
+    purchaseCost: 'Закупівля',
+    extraCosts: 'Додаткові витрати',
+    margin: 'Маржа',
+    noTrades: 'Немає записів за цей місяць',
+    tradeSaved: 'Запис додано',
+    tradeEnter: 'Введіть назву, кількість і ціни',
+    tradeSummary: 'Підсумок місяця',
+    tradeList: 'Записи',
+    thisSale: 'Прибуток із цього запису',
+    pcs: 'шт',
+    debtsTitle: 'Борги', owedToMe: 'Мені винні', iOwe: 'Я винен', debtName: 'Імʼя', debtReason: 'За що', debtDate: 'Дата', dueDate: 'Повернути до', addDebt: 'Додати борг', debtType: 'Тип', markPaid: 'Погасити', reopen: 'Відновити', paidDebts: 'Погашені', paidOn: 'Погашено', noDebts: 'Немає боргів', debtSaved: 'Борг додано', debtEnter: 'Введіть імʼя та суму', debtBalance: 'Баланс', overdue: 'прострочено', debtPaidToast: 'Борг погашено', outstanding: 'Не повернуто',
+    multiEntries: 'Кілька записів за цей день. Змініть їх у розділі «Фінанси»',
+    reminderOn: 'Щоденне нагадування', reminderTime: 'Час нагадування', reminderWorkdays: 'Лише в робочі дні (пн–пт)', reminderDenied: 'Дозвіл на сповіщення не надано. Увімкніть його в налаштуваннях телефону', reminderBrowser: 'Нагадування працюють у встановленому додатку на телефоні', reminderSet: 'Нагадування увімкнено',
+    calView: 'Календар', listView: 'Список', yearView: 'Рік', rateShort: 'Ставка', clearDay: 'Очистити', noShifts: 'Немає записаних змін за цей місяць', rateGoal: 'Ставка і ціль годин', reminderOff: 'Вимкнено', addShift: 'Додати зміну', breakShort: 'перерва'
+  },
+  en: {
+    title: 'TimeCash', week: 'Week', month: 'Month', summary: 'Summary', day: 'Day',
+    arrival: 'Arrival', departure: 'Departure', break: 'Break', period: 'Period', note: 'Note',
+    total: 'Total for period:', export: 'Export CSV', exportPdf: 'Export PDF', menu: 'Menu', lang: 'Language', theme: 'Theme',
+    monthSummary: 'Year summary', currency: 'Currency', expenses: 'Finances', settings: 'Settings',
+    backup: 'Backup', restore: 'Restore from backup',
+    earned: 'Earned', save: 'Save', date: 'Date', income: 'Income', difference: 'Difference',
+    addIncome: 'Add Income', addExpense: 'Add Expense', amount: 'Amount', notePlaceholder: 'Note', category: 'Category',
+    noData: 'No data for this month', recordedExpenses: 'Recorded Expenses', recordedIncomes: 'Recorded Incomes', recordedSavings: 'Set aside',
+    add: 'Add', noExpenses: 'No recorded expenses', differenceLabel: 'Difference (income − expenses)',
+    incomeLabel: 'Income', expenseLabel: 'Expenses', savedLabel: 'Set aside',
+    setAside: 'Set aside money', setAsideBtn: 'Set aside', forWhat: 'For what', accentColor: 'Accent color',
+    other: 'Other', enterDateAmount: 'Enter date and amount', enterAmount: 'Enter amount',
+    expenseSaved: 'Expense saved', incomeSaved: 'Income saved', asideSaved: 'Money set aside', currencySaved: 'Currency changed',
+    hourlyRate: 'Hourly rate', goalHours: 'Monthly hours goal', cancel: 'Cancel', hoursShort: 'h',
+    yearTotal: 'Year total', report: 'Report for', hours: 'Hours', noDataShort: 'No data', totalHours: 'Total hours',
+    subActive: 'You already have a subscription!',subDone: 'Subscription activated!',
+    reminderTitle: 'TimeCash', reminderBody: "Don't forget to log today's hours!",
+    backupDone: 'Backup saved', restoreConfirm: 'Replace current data with the backup?', restoreOk: 'Data restored', restoreBad: 'Invalid backup file',
+    storageError: 'Could not save data', exportDone: 'File saved', exportFail: 'Could not save file', pluginMissing: 'Filesystem and Share plugins are required to save on device',
+    restorePurchases: 'Restore purchases', purchaseRestored: 'Subscription restored', purchaseNone: 'No active purchases found', purchaseUnavailable: 'Purchases are not available in this version yet', purchaseFail: 'Could not restore purchases',
+    subscribe: 'Premium subscription',
+    privacy: 'Privacy policy',
+    privacyTitle: 'Privacy',
+    close: 'Close',
+    deleteAll: 'Delete all data',
+    deleteConfirm: 'Delete ALL data (hours, income, expenses, settings)? This cannot be undone.',
+    deleteDone: 'All data deleted',
+    privacyText: 'TimeCash stores all your data (hours, income, expenses, settings) only on your device.\n\nThe app needs no account and does not collect, share with third parties or sell any personal data.\n\nYou save and send backups and reports yourself. Uninstalling the app or using "Delete all data" permanently erases your data.',
+    perHour: '/h',
+    effectiveFrom: 'Effective from', rateHistory: 'Rate history', fromStart: 'from the start', rateHint: 'Empty date = applies from the very beginning. Earlier days keep the old rate.', rateSaved: 'Rate saved',
+    tradeTitle: 'Trade',
+    tradeAddTitle: 'Add item / sale',
+    itemName: 'Item',
+    qty: 'Qty',
+    buyPrice: 'Buy price (per unit)',
+    sellPrice: 'Sell price (per unit)',
+    deliveryCost: 'Delivery',
+    adsCost: 'Advertising',
+    otherCost: 'Other costs',
+    netProfit: 'Net profit',
+    revenue: 'Revenue',
+    purchaseCost: 'Purchases',
+    extraCosts: 'Additional costs',
+    margin: 'Margin',
+    noTrades: 'No records this month',
+    tradeSaved: 'Record added',
+    tradeEnter: 'Enter name, quantity and prices',
+    tradeSummary: 'Month summary',
+    tradeList: 'Records',
+    thisSale: 'Profit from this record',
+    pcs: 'pcs',
+    debtsTitle: 'Debts', owedToMe: 'Owed to me', iOwe: 'I owe', debtName: 'Name', debtReason: 'For what', debtDate: 'Date', dueDate: 'Due date', addDebt: 'Add debt', debtType: 'Type', markPaid: 'Mark paid', reopen: 'Reopen', paidDebts: 'Paid debts', paidOn: 'Paid', noDebts: 'No debts', debtSaved: 'Debt added', debtEnter: 'Enter name and amount', debtBalance: 'Balance', overdue: 'overdue', debtPaidToast: 'Debt marked as paid', outstanding: 'Outstanding',
+    multiEntries: 'Several entries for this day. Edit them in the Finances section',
+    reminderOn: 'Daily reminder', reminderTime: 'Reminder time', reminderWorkdays: 'Weekdays only (Mon–Fri)', reminderDenied: 'Notification permission denied. Enable it in phone settings', reminderBrowser: 'Reminders work in the installed phone app', reminderSet: 'Reminder enabled',
+    calView: 'Calendar', listView: 'List', yearView: 'Year', rateShort: 'Rate', clearDay: 'Clear', noShifts: 'No shifts recorded this month', rateGoal: 'Rate and hours goal', reminderOff: 'Off', addShift: 'Add shift', breakShort: 'break'
+  },
+  ru: {
+    title: 'Учёт часов', week: 'Неделя', month: 'Месяц', summary: 'Итог', day: 'День',
+    arrival: 'Прибытие', departure: 'Убытие', break: 'Перерыв', period: 'Период', note: 'Примечание',
+    total: 'Всего за период:', export: 'Экспорт CSV', exportPdf: 'Экспорт PDF', menu: 'Меню', lang: 'Язык', theme: 'Тема',
+    monthSummary: 'Итог года', currency: 'Валюта', expenses: 'Финансы', settings: 'Настройки',
+    backup: 'Резервная копия', restore: 'Восстановить из копии',
+    earned: 'Заработок', save: 'Сохранить', date: 'Дата', income: 'Доход', difference: 'Разница',
+    addIncome: 'Добавить доход', addExpense: 'Добавить расход', amount: 'Сумма', notePlaceholder: 'Примечание', category: 'Категория',
+    noData: 'Нет данных за этот месяц', recordedExpenses: 'Записанные расходы', recordedIncomes: 'Записанные доходы', recordedSavings: 'Отложено',
+    add: 'Добавить', noExpenses: 'Нет записанных расходов', differenceLabel: 'Разница (доход − расходы)',
+    incomeLabel: 'Доход', expenseLabel: 'Расходы', savedLabel: 'Отложено',
+    setAside: 'Отложить деньги', setAsideBtn: 'Отложить', forWhat: 'На что', accentColor: 'Цвет акцента',
+    other: 'Другое', enterDateAmount: 'Введите дату и сумму', enterAmount: 'Введите сумму',
+    expenseSaved: 'Расход сохранён', incomeSaved: 'Доход сохранён', asideSaved: 'Деньги отложены', currencySaved: 'Валюта изменена',
+    hourlyRate: 'Почасовая ставка', goalHours: 'Цель часов в месяц', cancel: 'Отмена', hoursShort: 'ч',
+    yearTotal: 'Всего за год', report: 'Отчёт за', hours: 'Часы', noDataShort: 'Нет данных', totalHours: 'Всего часов',
+    subActive: 'У вас уже есть подписка!',subDone: 'Подписка активирована!',
+    reminderTitle: 'TimeCash', reminderBody: 'Не забудьте отметить часы за сегодня!',
+    backupDone: 'Копия сохранена', restoreConfirm: 'Заменить текущие данные данными из копии?', restoreOk: 'Данные восстановлены', restoreBad: 'Некорректный файл копии',
+    storageError: 'Не удалось сохранить данные', exportDone: 'Файл сохранён', exportFail: 'Не удалось сохранить файл', pluginMissing: 'Для сохранения на устройстве нужны плагины Filesystem и Share',
+    restorePurchases: 'Восстановить покупки', purchaseRestored: 'Подписка восстановлена', purchaseNone: 'Активных покупок не найдено', purchaseUnavailable: 'Покупки пока недоступны в этой версии', purchaseFail: 'Не удалось восстановить покупки',
+    subscribe: 'Подписка Premium',
+    privacy: 'Политика конфиденциальности',
+    privacyTitle: 'Конфиденциальность',
+    close: 'Закрыть',
+    deleteAll: 'Удалить все данные',
+    deleteConfirm: 'Удалить ВСЕ данные (часы, доходы, расходы, настройки)? Это нельзя отменить.',
+    deleteDone: 'Все данные удалены',
+    privacyText: 'TimeCash хранит все ваши данные (часы, доходы, расходы, настройки) только на вашем устройстве.\n\nПриложению не нужна учётная запись, оно не собирает, не передаёт третьим лицам и не продаёт личные данные.\n\nРезервные копии и отчёты вы сохраняете и отправляете сами. Удаление приложения или кнопка «Удалить все данные» навсегда стирает ваши данные.',
+    perHour: '/ч',
+    effectiveFrom: 'Действует с', rateHistory: 'История ставок', fromStart: 'с начала', rateHint: 'Пустая дата = действует с самого начала. Прошлые дни остаются по старой ставке.', rateSaved: 'Ставка сохранена',
+    tradeTitle: 'Торговля',
+    tradeAddTitle: 'Добавить товар / продажу',
+    itemName: 'Товар',
+    qty: 'Кол-во',
+    buyPrice: 'Цена покупки (за ед.)',
+    sellPrice: 'Цена продажи (за ед.)',
+    deliveryCost: 'Доставка',
+    adsCost: 'Реклама',
+    otherCost: 'Прочие расходы',
+    netProfit: 'Чистая прибыль',
+    revenue: 'Выручка',
+    purchaseCost: 'Закупка',
+    extraCosts: 'Доп. расходы',
+    margin: 'Маржа',
+    noTrades: 'Нет записей за этот месяц',
+    tradeSaved: 'Запись добавлена',
+    tradeEnter: 'Введите название, количество и цены',
+    tradeSummary: 'Итог месяца',
+    tradeList: 'Записи',
+    thisSale: 'Прибыль с этой записи',
+    pcs: 'шт',
+    debtsTitle: 'Долги', owedToMe: 'Мне должны', iOwe: 'Я должен', debtName: 'Имя', debtReason: 'За что', debtDate: 'Дата', dueDate: 'Вернуть до', addDebt: 'Добавить долг', debtType: 'Тип', markPaid: 'Погасить', reopen: 'Восстановить', paidDebts: 'Погашенные', paidOn: 'Погашено', noDebts: 'Нет долгов', debtSaved: 'Долг добавлен', debtEnter: 'Введите имя и сумму', debtBalance: 'Баланс', overdue: 'просрочено', debtPaidToast: 'Долг погашен', outstanding: 'Не возвращён',
+    multiEntries: 'Несколько записей за этот день. Измените их в разделе «Финансы»',
+    reminderOn: 'Ежедневное напоминание', reminderTime: 'Время напоминания', reminderWorkdays: 'Только по будням (пн–пт)', reminderDenied: 'Разрешение на уведомления не выдано. Включите его в настройках телефона', reminderBrowser: 'Напоминания работают в установленном приложении на телефоне', reminderSet: 'Напоминание включено',
+    calView: 'Календарь', listView: 'Список', yearView: 'Год', rateShort: 'Ставка', clearDay: 'Очистить', noShifts: 'Нет записанных смен за этот месяц', rateGoal: 'Ставка и цель часов', reminderOff: 'Выключено', addShift: 'Добавить смену', breakShort: 'перерыв'
+  },
+  cs: {
+    title: 'Evidence hodin', week: 'Týden', month: 'Měsíc', summary: 'Souhrn', day: 'Den',
+    arrival: 'Příchod', departure: 'Odchod', break: 'Přestávka', period: 'Doba', note: 'Poznámka',
+    total: 'Celkem za období:', export: 'Export CSV', exportPdf: 'Export PDF', menu: 'Menu', lang: 'Jazyk', theme: 'Motiv',
+    monthSummary: 'Souhrn roku', currency: 'Měna', expenses: 'Finance', settings: 'Nastavení',
+    backup: 'Záloha', restore: 'Obnovit ze zálohy',
+    earned: 'Výdělek', save: 'Uložit', date: 'Datum', income: 'Příjem', difference: 'Rozdíl',
+    addIncome: 'Přidat příjem', addExpense: 'Přidat výdaj', amount: 'Částka', notePlaceholder: 'Poznámka', category: 'Kategorie',
+    noData: 'Žádná data za tento měsíc', recordedExpenses: 'Zaznamenané výdaje', recordedIncomes: 'Zaznamenané příjmy', recordedSavings: 'Odloženo',
+    add: 'Přidat', noExpenses: 'Žádné zaznamenané výdaje', differenceLabel: 'Rozdíl (příjem − výdaje)',
+    incomeLabel: 'Příjem', expenseLabel: 'Výdaje', savedLabel: 'Odloženo',
+    setAside: 'Odložit peníze', setAsideBtn: 'Odložit', forWhat: 'Na co', accentColor: 'Barva zvýraznění',
+    other: 'Jiné', enterDateAmount: 'Zadejte datum a částku', enterAmount: 'Zadejte částku',
+    expenseSaved: 'Výdaj uložen', incomeSaved: 'Příjem uložen', asideSaved: 'Peníze odloženy', currencySaved: 'Měna změněna',
+    hourlyRate: 'Hodinová sazba', goalHours: 'Cíl hodin za měsíc', cancel: 'Zrušit', hoursShort: 'h',
+    yearTotal: 'Celkem za rok', report: 'Výkaz za', hours: 'Hodiny', noDataShort: 'Žádná data', totalHours: 'Celkem hodin',
+    subActive: 'Již máte předplatné!',subDone: 'Předplatné aktivováno!',
+    reminderTitle: 'TimeCash', reminderBody: 'Nezapomeňte zapsat dnešní hodiny!',
+    backupDone: 'Záloha uložena', restoreConfirm: 'Nahradit aktuální data zálohou?', restoreOk: 'Data obnovena', restoreBad: 'Neplatný soubor zálohy',
+    storageError: 'Data se nepodařilo uložit', exportDone: 'Soubor uložen', exportFail: 'Soubor se nepodařilo uložit', pluginMissing: 'Pro uložení do zařízení jsou potřeba pluginy Filesystem a Share',
+    restorePurchases: 'Obnovit nákupy', purchaseRestored: 'Předplatné obnoveno', purchaseNone: 'Žádné aktivní nákupy nenalezeny', purchaseUnavailable: 'Nákupy zatím nejsou v této verzi dostupné', purchaseFail: 'Nákupy se nepodařilo obnovit',
+    subscribe: 'Předplatné Premium',
+    privacy: 'Zásady ochrany osobních údajů',
+    privacyTitle: 'Soukromí',
+    close: 'Zavřít',
+    deleteAll: 'Smazat všechna data',
+    deleteConfirm: 'Smazat VŠECHNA data (hodiny, příjmy, výdaje, nastavení)? Nelze vrátit zpět.',
+    deleteDone: 'Všechna data smazána',
+    privacyText: 'TimeCash ukládá všechna vaše data (hodiny, příjmy, výdaje, nastavení) pouze ve vašem zařízení.\n\nAplikace nevyžaduje účet a neshromažďuje, nesdílí s třetími stranami ani neprodává žádné osobní údaje.\n\nZálohy a výkazy ukládáte a odesíláte sami. Odinstalováním aplikace nebo tlačítkem „Smazat všechna data“ se vaše data trvale smažou.',
+    perHour: '/h',
+    effectiveFrom: 'Platí od', rateHistory: 'Historie sazeb', fromStart: 'od začátku', rateHint: 'Prázdné datum = platí od úplného začátku. Dřívější dny zůstanou se starou sazbou.', rateSaved: 'Sazba uložena',
+    tradeTitle: 'Obchod',
+    tradeAddTitle: 'Přidat zboží / prodej',
+    itemName: 'Zboží',
+    qty: 'Množ.',
+    buyPrice: 'Nákupní cena (za ks)',
+    sellPrice: 'Prodejní cena (za ks)',
+    deliveryCost: 'Doprava',
+    adsCost: 'Reklama',
+    otherCost: 'Ostatní náklady',
+    netProfit: 'Čistý zisk',
+    revenue: 'Tržby',
+    purchaseCost: 'Nákup',
+    extraCosts: 'Další náklady',
+    margin: 'Marže',
+    noTrades: 'Žádné záznamy za tento měsíc',
+    tradeSaved: 'Záznam přidán',
+    tradeEnter: 'Zadejte název, množství a ceny',
+    tradeSummary: 'Souhrn měsíce',
+    tradeList: 'Záznamy',
+    thisSale: 'Zisk z tohoto záznamu',
+    pcs: 'ks',
+    debtsTitle: 'Dluhy', owedToMe: 'Dluží mi', iOwe: 'Dlužím', debtName: 'Jméno', debtReason: 'Za co', debtDate: 'Datum', dueDate: 'Vrátit do', addDebt: 'Přidat dluh', debtType: 'Typ', markPaid: 'Splatit', reopen: 'Obnovit', paidDebts: 'Splacené', paidOn: 'Splaceno', noDebts: 'Žádné dluhy', debtSaved: 'Dluh přidán', debtEnter: 'Zadejte jméno a částku', debtBalance: 'Bilance', overdue: 'po splatnosti', debtPaidToast: 'Dluh splacen', outstanding: 'Nevráceno',
+    multiEntries: 'Za tento den je více záznamů. Upravte je v sekci Finance',
+    reminderOn: 'Denní připomenutí', reminderTime: 'Čas připomenutí', reminderWorkdays: 'Jen v pracovní dny (po–pá)', reminderDenied: 'Oprávnění k oznámením nebylo uděleno. Povolte je v nastavení telefonu', reminderBrowser: 'Připomenutí fungují v nainstalované aplikaci v telefonu', reminderSet: 'Připomenutí zapnuto',
+    calView: 'Kalendář', listView: 'Seznam', yearView: 'Rok', rateShort: 'Sazba', clearDay: 'Vymazat', noShifts: 'Za tento měsíc nejsou zapsané žádné směny', rateGoal: 'Sazba a cíl hodin', reminderOff: 'Vypnuto', addShift: 'Přidat směnu', breakShort: 'přestávka'
+  },
+  sk: {
+    title: 'Evidencia hodín', week: 'Týždeň', month: 'Mesiac', summary: 'Súhrn', day: 'Deň',
+    arrival: 'Príchod', departure: 'Odchod', break: 'Prestávka', period: 'Obdobie', note: 'Poznámka',
+    total: 'Spolu za obdobie:', export: 'Export CSV', exportPdf: 'Export PDF', menu: 'Menu', lang: 'Jazyk', theme: 'Motív',
+    monthSummary: 'Súhrn roka', currency: 'Mena', expenses: 'Financie', settings: 'Nastavenia',
+    backup: 'Záloha', restore: 'Obnoviť zo zálohy',
+    earned: 'Zárobok', save: 'Uložiť', date: 'Dátum', income: 'Príjem', difference: 'Rozdiel',
+    addIncome: 'Pridať príjem', addExpense: 'Pridať výdavok', amount: 'Suma', notePlaceholder: 'Poznámka', category: 'Kategória',
+    noData: 'Žiadne údaje za tento mesiac', recordedExpenses: 'Zaznamenané výdavky', recordedIncomes: 'Zaznamenané príjmy', recordedSavings: 'Odložené',
+    add: 'Pridať', noExpenses: 'Žiadne zaznamenané výdavky', differenceLabel: 'Rozdiel (príjem − výdavky)',
+    incomeLabel: 'Príjem', expenseLabel: 'Výdavky', savedLabel: 'Odložené',
+    setAside: 'Odložiť peniaze', setAsideBtn: 'Odložiť', forWhat: 'Na čo', accentColor: 'Farba zvýraznenia',
+    other: 'Iné', enterDateAmount: 'Zadajte dátum a sumu', enterAmount: 'Zadajte sumu',
+    expenseSaved: 'Výdavok uložený', incomeSaved: 'Príjem uložený', asideSaved: 'Peniaze odložené', currencySaved: 'Mena zmenená',
+    hourlyRate: 'Hodinová sadzba', goalHours: 'Cieľ hodín za mesiac', cancel: 'Zrušiť', hoursShort: 'h',
+    yearTotal: 'Spolu za rok', report: 'Výkaz za', hours: 'Hodiny', noDataShort: 'Žiadne údaje', totalHours: 'Spolu hodín',
+    subActive: 'Už máte predplatné!',subDone: 'Predplatné aktivované!',
+    reminderTitle: 'TimeCash', reminderBody: 'Nezabudnite zapísať dnešné hodiny!',
+    backupDone: 'Záloha uložená', restoreConfirm: 'Nahradiť aktuálne údaje zálohou?', restoreOk: 'Údaje obnovené', restoreBad: 'Neplatný súbor zálohy',
+    storageError: 'Údaje sa nepodarilo uložiť', exportDone: 'Súbor uložený', exportFail: 'Súbor sa nepodarilo uložiť', pluginMissing: 'Na uloženie do zariadenia sú potrebné pluginy Filesystem a Share',
+    restorePurchases: 'Obnoviť nákupy', purchaseRestored: 'Predplatné obnovené', purchaseNone: 'Nenašli sa žiadne aktívne nákupy', purchaseUnavailable: 'Nákupy zatiaľ nie sú v tejto verzii dostupné', purchaseFail: 'Nákupy sa nepodarilo obnoviť',
+    subscribe: 'Predplatné Premium',
+    privacy: 'Zásady ochrany osobných údajov',
+    privacyTitle: 'Súkromie',
+    close: 'Zavrieť',
+    deleteAll: 'Vymazať všetky údaje',
+    deleteConfirm: 'Vymazať VŠETKY údaje (hodiny, príjmy, výdavky, nastavenia)? Nedá sa vrátiť späť.',
+    deleteDone: 'Všetky údaje vymazané',
+    privacyText: 'TimeCash ukladá všetky vaše údaje (hodiny, príjmy, výdavky, nastavenia) iba vo vašom zariadení.\n\nAplikácia nevyžaduje účet a nezhromažďuje, nezdieľa s tretími stranami ani nepredáva žiadne osobné údaje.\n\nZálohy a výkazy ukladáte a odosielate sami. Odinštalovaním aplikácie alebo tlačidlom „Vymazať všetky údaje“ sa vaše údaje natrvalo vymažú.',
+    perHour: '/h',
+    effectiveFrom: 'Platí od', rateHistory: 'História sadzieb', fromStart: 'od začiatku', rateHint: 'Prázdny dátum = platí od úplného začiatku. Skoršie dni zostanú so starou sadzbou.', rateSaved: 'Sadzba uložená',
+    tradeTitle: 'Obchod',
+    tradeAddTitle: 'Pridať tovar / predaj',
+    itemName: 'Tovar',
+    qty: 'Množ.',
+    buyPrice: 'Nákupná cena (za ks)',
+    sellPrice: 'Predajná cena (za ks)',
+    deliveryCost: 'Doprava',
+    adsCost: 'Reklama',
+    otherCost: 'Ostatné náklady',
+    netProfit: 'Čistý zisk',
+    revenue: 'Tržby',
+    purchaseCost: 'Nákup',
+    extraCosts: 'Ďalšie náklady',
+    margin: 'Marža',
+    noTrades: 'Žiadne záznamy za tento mesiac',
+    tradeSaved: 'Záznam pridaný',
+    tradeEnter: 'Zadajte názov, množstvo a ceny',
+    tradeSummary: 'Súhrn mesiaca',
+    tradeList: 'Záznamy',
+    thisSale: 'Zisk z tohto záznamu',
+    pcs: 'ks',
+    debtsTitle: 'Dlhy', owedToMe: 'Dlhujú mi', iOwe: 'Dlhujem', debtName: 'Meno', debtReason: 'Za čo', debtDate: 'Dátum', dueDate: 'Vrátiť do', addDebt: 'Pridať dlh', debtType: 'Typ', markPaid: 'Splatiť', reopen: 'Obnoviť', paidDebts: 'Splatené', paidOn: 'Splatené', noDebts: 'Žiadne dlhy', debtSaved: 'Dlh pridaný', debtEnter: 'Zadajte meno a sumu', debtBalance: 'Bilancia', overdue: 'po splatnosti', debtPaidToast: 'Dlh splatený', outstanding: 'Nevrátené',
+    multiEntries: 'Za tento deň je viac záznamov. Upravte ich v sekcii Financie',
+    reminderOn: 'Denná pripomienka', reminderTime: 'Čas pripomienky', reminderWorkdays: 'Iba v pracovné dni (po–pi)', reminderDenied: 'Oprávnenie na upozornenia nebolo udelené. Povoľte ho v nastaveniach telefónu', reminderBrowser: 'Pripomienky fungujú v nainštalovanej aplikácii v telefóne', reminderSet: 'Pripomienka zapnutá',
+    calView: 'Kalendár', listView: 'Zoznam', yearView: 'Rok', rateShort: 'Sadzba', clearDay: 'Vymazať', noShifts: 'Za tento mesiac nie sú zapísané žiadne zmeny', rateGoal: 'Sadzba a cieľ hodín', reminderOff: 'Vypnuté', addShift: 'Pridať zmenu', breakShort: 'prestávka'
+  },
+  pl: {
+    title: 'Ewidencja godzin', week: 'Tydzień', month: 'Miesiąc', summary: 'Podsumowanie', day: 'Dzień',
+    arrival: 'Przyjście', departure: 'Wyjście', break: 'Przerwa', period: 'Okres', note: 'Notatka',
+    total: 'Razem za okres:', export: 'Eksport CSV', exportPdf: 'Eksport PDF', menu: 'Menu', lang: 'Język', theme: 'Motyw',
+    monthSummary: 'Podsumowanie roku', currency: 'Waluta', expenses: 'Finanse', settings: 'Ustawienia',
+    backup: 'Kopia zapasowa', restore: 'Przywróć z kopii',
+    earned: 'Zarobek', save: 'Zapisz', date: 'Data', income: 'Dochód', difference: 'Różnica',
+    addIncome: 'Dodaj dochód', addExpense: 'Dodaj wydatek', amount: 'Kwota', notePlaceholder: 'Notatka', category: 'Kategoria',
+    noData: 'Brak danych za ten miesiąc', recordedExpenses: 'Zapisane wydatki', recordedIncomes: 'Zapisane dochody', recordedSavings: 'Odłożone',
+    add: 'Dodaj', noExpenses: 'Brak zapisanych wydatków', differenceLabel: 'Różnica (dochód − wydatki)',
+    incomeLabel: 'Dochód', expenseLabel: 'Wydatki', savedLabel: 'Odłożone',
+    setAside: 'Odłóż pieniądze', setAsideBtn: 'Odłóż', forWhat: 'Na co', accentColor: 'Kolor akcentu',
+    other: 'Inne', enterDateAmount: 'Podaj datę i kwotę', enterAmount: 'Podaj kwotę',
+    expenseSaved: 'Wydatek zapisany', incomeSaved: 'Dochód zapisany', asideSaved: 'Pieniądze odłożone', currencySaved: 'Waluta zmieniona',
+    hourlyRate: 'Stawka godzinowa', goalHours: 'Cel godzin na miesiąc', cancel: 'Anuluj', hoursShort: 'h',
+    yearTotal: 'Razem za rok', report: 'Raport za', hours: 'Godziny', noDataShort: 'Brak danych', totalHours: 'Razem godzin',
+    subActive: 'Masz już subskrypcję!',subDone: 'Subskrypcja aktywowana!',
+    reminderTitle: 'TimeCash', reminderBody: 'Nie zapomnij zapisać dzisiejszych godzin!',
+    backupDone: 'Kopia zapisana', restoreConfirm: 'Zastąpić bieżące dane kopią?', restoreOk: 'Dane przywrócone', restoreBad: 'Nieprawidłowy plik kopii',
+    storageError: 'Nie udało się zapisać danych', exportDone: 'Plik zapisany', exportFail: 'Nie udało się zapisać pliku', pluginMissing: 'Do zapisu na urządzeniu potrzebne są wtyczki Filesystem i Share',
+    restorePurchases: 'Przywróć zakupy', purchaseRestored: 'Subskrypcja przywrócona', purchaseNone: 'Nie znaleziono aktywnych zakupów', purchaseUnavailable: 'Zakupy nie są jeszcze dostępne w tej wersji', purchaseFail: 'Nie udało się przywrócić zakupów',
+    subscribe: 'Subskrypcja Premium',
+    privacy: 'Polityka prywatności',
+    privacyTitle: 'Prywatność',
+    close: 'Zamknij',
+    deleteAll: 'Usuń wszystkie dane',
+    deleteConfirm: 'Usunąć WSZYSTKIE dane (godziny, dochody, wydatki, ustawienia)? Tej operacji nie można cofnąć.',
+    deleteDone: 'Wszystkie dane usunięte',
+    privacyText: 'TimeCash przechowuje wszystkie Twoje dane (godziny, dochody, wydatki, ustawienia) wyłącznie na Twoim urządzeniu.\n\nAplikacja nie wymaga konta i nie zbiera, nie udostępnia osobom trzecim ani nie sprzedaje żadnych danych osobowych.\n\nKopie zapasowe i raporty zapisujesz i wysyłasz samodzielnie. Odinstalowanie aplikacji lub przycisk „Usuń wszystkie dane” trwale usuwa Twoje dane.',
+    perHour: '/h',
+    effectiveFrom: 'Obowiązuje od', rateHistory: 'Historia stawek', fromStart: 'od początku', rateHint: 'Pusta data = obowiązuje od samego początku. Wcześniejsze dni zachowują starą stawkę.', rateSaved: 'Stawka zapisana',
+    tradeTitle: 'Handel',
+    tradeAddTitle: 'Dodaj towar / sprzedaż',
+    itemName: 'Towar',
+    qty: 'Ilość',
+    buyPrice: 'Cena zakupu (za szt.)',
+    sellPrice: 'Cena sprzedaży (za szt.)',
+    deliveryCost: 'Dostawa',
+    adsCost: 'Reklama',
+    otherCost: 'Inne koszty',
+    netProfit: 'Zysk netto',
+    revenue: 'Przychód',
+    purchaseCost: 'Zakupy',
+    extraCosts: 'Dodatkowe koszty',
+    margin: 'Marża',
+    noTrades: 'Brak wpisów w tym miesiącu',
+    tradeSaved: 'Wpis dodany',
+    tradeEnter: 'Podaj nazwę, ilość i ceny',
+    tradeSummary: 'Podsumowanie miesiąca',
+    tradeList: 'Wpisy',
+    thisSale: 'Zysk z tego wpisu',
+    pcs: 'szt.',
+    debtsTitle: 'Długi', owedToMe: 'Wiszą mi', iOwe: 'Wiszę', debtName: 'Imię', debtReason: 'Za co', debtDate: 'Data', dueDate: 'Zwrot do', addDebt: 'Dodaj dług', debtType: 'Typ', markPaid: 'Spłać', reopen: 'Przywróć', paidDebts: 'Spłacone', paidOn: 'Spłacono', noDebts: 'Brak długów', debtSaved: 'Dług dodany', debtEnter: 'Podaj imię i kwotę', debtBalance: 'Bilans', overdue: 'po terminie', debtPaidToast: 'Dług spłacony', outstanding: 'Niespłacone',
+    multiEntries: 'Kilka wpisów z tego dnia. Zmień je w sekcji Finanse',
+    reminderOn: 'Codzienne przypomnienie', reminderTime: 'Godzina przypomnienia', reminderWorkdays: 'Tylko w dni robocze (pn–pt)', reminderDenied: 'Brak zgody na powiadomienia. Włącz ją w ustawieniach telefonu', reminderBrowser: 'Przypomnienia działają w zainstalowanej aplikacji na telefonie', reminderSet: 'Przypomnienie włączone',
+    calView: 'Kalendarz', listView: 'Lista', yearView: 'Rok', rateShort: 'Stawka', clearDay: 'Wyczyść', noShifts: 'Brak zapisanych zmian w tym miesiącu', rateGoal: 'Stawka i cel godzin', reminderOff: 'Wyłączone', addShift: 'Dodaj zmianę', breakShort: 'przerwa'
+  }
+};
+const SUPPORTED = Object.keys(i18n);
+
+/* ============ Storage (safe) ============ */
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2200);
+}
+const LS = {
+  str(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+  setStr(key, v) { try { localStorage.setItem(key, v); return true; } catch (e) { return false; } },
+  get(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === null) return fallback;
+      const p = JSON.parse(raw);
+      const ok = Array.isArray(fallback) ? Array.isArray(p) : (p && typeof p === 'object' && !Array.isArray(p));
+      return ok ? p : fallback;
+    } catch (e) { return fallback; }
+  },
+  set(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); return true; }
+    catch (e) { toast(t('storageError')); return false; }
+  }
+};
+
+/* ============ State ============ */
+function detectLang() {
+  const code = String(navigator.language || 'uk').slice(0, 2).toLowerCase();
+  return SUPPORTED.includes(code) ? code : 'en';
+}
+let lang = LS.str('lang');
+if (!SUPPORTED.includes(lang)) lang = detectLang();
+let theme = LS.str('theme');
+if (!['light', 'dark', 'auto'].includes(theme)) theme = window.TGAPP ? 'auto' : 'light';
+let currentDate = new Date();
+let view = 'month'; // month | summary | expenses | trade | debts
+let data = LS.get('hoursData', {});
+let expenses = LS.get('hoursExpenses', []);
+let incomes = LS.get('hoursIncomes', []);
+let savings = LS.get('hoursSavings', []);
+let trades = LS.get('hoursTrades', []);
+let debts = LS.get('hoursDebts', []);
+const BEGIN = '1970-01-01';
+function normalizeSettings(raw) {
+  const st = Object.assign({ goal: 160, currency: 'UAH' }, raw || {});
+  let rates = Array.isArray(st.rates) ? st.rates : null;
+  if (!rates) rates = num(st.rate) > 0 ? [{ from: BEGIN, rate: num(st.rate) }] : []; // міграція зі старої єдиної ставки
+  st.rates = rates.filter(r => r && /^\d{4}-\d{2}-\d{2}$/.test(r.from) && isFinite(Number(r.rate)) && Number(r.rate) >= 0)
+    .map(r => ({ from: r.from, rate: Number(r.rate) })).sort((a, b) => a.from.localeCompare(b.from));
+  delete st.rate;
+  const r = Object.assign({ on: false, time: '19:30', workdays: true }, st.reminder && typeof st.reminder === 'object' ? st.reminder : {});
+  r.on = !!r.on; r.workdays = r.workdays !== false;
+  if (!/^\d{2}:\d{2}$/.test(r.time)) r.time = '19:30';
+  st.reminder = r;
+  return st;
+}
+let settings = normalizeSettings(LS.get('hoursSettings', {}));
+let isPremium = false; // статус підписки береться лише з магазину (RevenueCat), не з localStorage
+/* Увімкніть, коли підключено RevenueCat І Premium справді щось дає користувачу. */
+const BILLING = { enabled: false, apiKey: '', entitlement: 'premium' };
+const currencies = { UAH: '₴', USD: '$', EUR: '€', CZK: 'Kč', GBP: '£', PLN: 'zł' };
+if (!currencies[settings.currency]) settings.currency = 'UAH';
+
+const $ = id => document.getElementById(id);
+const tableContainer = $('tableContainer');
+const calendarContainer = $('calendarContainer');
+const expensesContainer = $('expensesContainer');
+const tradeContainer = $('tradeContainer');
+const debtsContainer = $('debtsContainer');
+const weekTitle = $('weekTitle');
+const periodTotalEl = $('periodTotal');
+const listContainer = $('listContainer');
+const settingsContainer = $('settingsContainer');
+let hoursView = 'month'; // остання вкладка розділу «Години»: month | list | summary
+
+/* ============ Helpers ============ */
+function t(key) {
+  const l = i18n[lang] || i18n.en;
+  return l[key] !== undefined ? l[key] : (i18n.en[key] !== undefined ? i18n.en[key] : key);
+}
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+const sym = () => currencies[settings.currency] || '₴';
+function fmt(n) { return (Math.round((Number(n) || 0) * 100) / 100).toLocaleString(lang, { maximumFractionDigits: 2 }); }
+function money(n) { return fmt(n) + ' ' + sym(); }
+function num(v) { return Number(v) || 0; }
+function parseNum(v) { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : 0; }
+function pad(n) { return String(n).padStart(2, '0'); }
+function formatDateKey(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+function monthPrefix(y, m) { return `${y}-${pad(m + 1)}`; }
+function formatDuration(mins) {
+  mins = Math.max(0, Math.round(num(mins)));
+  return `${pad(Math.floor(mins / 60))}:${pad(mins % 60)}`;
+}
+function calcPeriod(start, end, breakMins) {
+  if (!start || !end) return 0;
+  const [sh, sm] = start.split(':').map(Number);
+  const [eh, em] = end.split(':').map(Number);
+  if ([sh, sm, eh, em].some(isNaN)) return 0;
+  let total = (eh * 60 + em) - (sh * 60 + sm);
+  if (total < 0) total += 1440; // нічна зміна
+  return Math.max(0, total - num(breakMins));
+}
+function parseHM(v) {
+  if (!v) return 0;
+  const [h, m] = v.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+function getDays() {
+  const days = [];
+  const y = currentDate.getFullYear(), m = currentDate.getMonth();
+  const last = new Date(y, m + 1, 0).getDate();
+  for (let i = 1; i <= last; i++) days.push(new Date(y, m, i));
+  return days;
+}
+function rateFor(key) {
+  let r = 0;
+  for (const e of settings.rates) { if (e.from <= key) r = e.rate; else break; }
+  return r;
+}
+function hasRates() { return settings.rates.some(r => r.rate > 0); }
+function workIncome(key, mins) { return mins / 60 * rateFor(key); }
+function dayIncome(key, mins) {
+  const work = workIncome(key, mins);
+  const manual = incomes.filter(i => i.date === key).reduce((s, i) => s + num(i.amount), 0);
+  return work + manual;
+}
+function dayExpenses(key) {
+  return expenses.filter(e => e.date === key).reduce((s, e) => s + num(e.amount), 0);
+}
+function closeMenu() { /* бічного меню більше немає: навігація внизу */ }
+function setActiveView(id) {
+  document.querySelectorAll('.view-switch button').forEach(b => b.classList.toggle('active', b.id === id));
+}
+
+/* ============ Theme / language ============ */
+function applyTheme() {
+  const eff = theme === 'auto'
+    ? (window.TGAPP ? (TGAPP.colorScheme === 'dark' ? 'dark' : 'light') : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+    : theme;
+  document.documentElement.setAttribute('data-theme', eff);
+  document.querySelectorAll('.theme-btns button').forEach(b => b.classList.toggle('active', b.dataset.theme === theme));
+  tgColors();
+}
+if (window.matchMedia) {
+  const mq = matchMedia('(prefers-color-scheme: dark)');
+  const h = () => { if (theme === 'auto') applyTheme(); };
+  if (mq.addEventListener) mq.addEventListener('change', h);
+}
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-lang]').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
+  const set = (id, key) => { $(id).textContent = t(key); };
+  set('langLabel', 'lang'); set('themeLabel', 'theme');
+  set('currencyLabel', 'currency'); set('accentLabel', 'accentColor');
+  set('tabHoursLbl', 'hours'); set('tabFinLbl', 'expenses'); set('tabSetLbl', 'settings');
+  const chev = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  $('tradeBtn').innerHTML = `<span>${esc(t('tradeTitle'))}</span>${chev}`;
+  $('debtsBtn').innerHTML = `<span>${esc(t('debtsTitle'))}</span>${chev}`;
+  set('setRateLbl', 'rateGoal'); set('setRemLbl', 'reminderOn');
+  set('backupBtn', 'backup'); set('restoreBtn', 'restore'); set('exportMenuBtn', 'export'); set('pdfBtn', 'exportPdf');
+  set('subBtn', 'subscribe'); set('privacyBtn', 'privacy'); set('deleteAllBtn', 'deleteAll'); set('privTitle', 'privacyTitle'); set('privText', 'privacyText'); set('privClose', 'close'); set('restorePurchasesBtn', 'restorePurchases');
+  set('monthView', 'calView'); set('listView', 'listView'); set('summaryView', 'yearView');
+  set('stHoursLbl', 'hours'); set('stEarnLbl', 'earned'); set('rateQuickLbl', 'rateShort');
+  const dl = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>';
+  $('exportBtn').innerHTML = dl + esc(t('export')); $('pdfExportBtn').innerHTML = dl + esc(t('exportPdf'));
+  $('fabAdd').setAttribute('aria-label', t('addShift'));
+  set('dayDateLbl', 'date'); set('dStartLbl', 'arrival'); set('dEndLbl', 'departure'); set('dBreakLbl', 'break');
+  set('dIncLbl', 'income'); set('dExpLbl', 'expenseLabel'); set('dNoteLbl', 'note');
+  set('dClear', 'clearDay'); set('dCancel', 'cancel'); set('dSave', 'save');
+  set('setTitle', 'rateGoal'); set('remOnLbl', 'reminderOn'); set('remTimeLbl', 'reminderTime'); set('remWorkLbl', 'reminderWorkdays'); set('rateLbl', 'hourlyRate'); set('fromLbl', 'effectiveFrom'); set('rateHint', 'rateHint'); set('goalLbl', 'goalHours');
+  set('setCancel', 'cancel'); set('setSave', 'save');
+  document.title = t('title');
+}
+function applyCurrencyButtons() {
+  document.querySelectorAll('#currencyBtns button').forEach(b => b.classList.toggle('active', b.dataset.cur === settings.currency));
+}
+function applyAccent() {
+  if (settings.accentColor) {
+    document.documentElement.style.setProperty('--accent', settings.accentColor);
+    if (/^#[0-9a-f]{6}$/i.test(settings.accentColor)) document.documentElement.style.setProperty('--accent-soft', settings.accentColor + '1f');
+  }
+  const cur = (settings.accentColor || '#2563eb').toLowerCase();
+  document.querySelectorAll('#accentColors button').forEach(b => b.classList.toggle('active', b.dataset.color === cur));
+}
+
+/* ============ Titles ============ */
+function updateTitle() {
+  const titles = { expenses: 'expenses', trade: 'tradeTitle', debts: 'debtsTitle', settings: 'settings' };
+  weekTitle.textContent = t(titles[view] || 'hours');
+  const now = new Date();
+  let label;
+  if (view === 'summary') label = String(currentDate.getFullYear());
+  else if (currentDate.getFullYear() === now.getFullYear()) label = currentDate.toLocaleDateString(lang, { month: 'long' });
+  else label = currentDate.toLocaleDateString(lang, { month: 'short', year: 'numeric' });
+  $('monthLabel').textContent = label;
+}
+
+/* ============ Години (таблиця за місяць) ============ */
+function periodTotals() {
+  let totalMins = 0;
+  getDays().forEach(d => {
+    const e = data[formatDateKey(d)] || {};
+    totalMins += calcPeriod(e.start, e.end, e.break);
+  });
+  return totalMins;
+}
+function periodEarnings() {
+  let sum = 0;
+  getDays().forEach(d => {
+    const key = formatDateKey(d), e = data[key] || {};
+    sum += dayIncome(key, calcPeriod(e.start, e.end, e.break));
+  });
+  return sum;
+}
+function updateTotalBox() {
+  const mins = periodTotals();
+  periodTotalEl.textContent = formatDuration(mins);
+  const goal = num(settings.goal);
+  $('goalFill').style.width = goal > 0 ? Math.min(100, mins / (goal * 60) * 100) + '%' : '0%';
+  $('goalFill').parentNode.title = goal > 0 ? `${formatDuration(mins)} / ${fmt(goal)}${t('hoursShort')}` : '';
+  const earned = periodEarnings();
+  $('periodEarned').textContent = (hasRates() || earned > 0) ? money(earned) : '—';
+  let spent = 0;
+  getDays().forEach(d => { spent += dayExpenses(formatDateKey(d)); });
+  $('periodSpent').textContent = spent > 0 ? `${t('expenseLabel')}: ${money(spent)}` : '';
+}
+function reloadDayData() {
+  data = LS.get('hoursData', data);
+  incomes = LS.get('hoursIncomes', incomes);
+  expenses = LS.get('hoursExpenses', expenses);
+}
+function cap(str) { return str ? str.charAt(0).toLocaleUpperCase(lang) + str.slice(1) : str; }
+function hoursText(mins) { return fmt(Math.round(mins / 6) / 10) + t('hoursShort'); }
+function dayHasMoney(key) { return incomes.some(i => i.date === key) || expenses.some(e => e.date === key); }
+/* Календар місяця: клітинка = день, під числом відпрацьовані години */
+function renderMonthCal() {
+  reloadDayData();
+  const y = currentDate.getFullYear(), m = currentDate.getMonth();
+  const offset = (new Date(y, m, 1).getDay() + 6) % 7; // тиждень з понеділка
+  const todayKey = formatDateKey(new Date());
+  let wd = '';
+  for (let i = 0; i < 7; i++) wd += `<div class="cal-wd">${esc(new Date(2024, 0, 1 + i).toLocaleDateString(lang, { weekday: 'short' }).replace('.', ''))}</div>`;
+  let cells = '';
+  for (let i = 0; i < offset; i++) cells += '<div></div>';
+  getDays().forEach(d => {
+    const key = formatDateKey(d), e = data[key] || {};
+    const mins = calcPeriod(e.start, e.end, e.break);
+    const col = (d.getDay() + 6) % 7;
+    const cls = ['cal-day', mins > 0 || e.start || e.end ? 'worked' : '', col >= 5 ? 'weekend' : '', key === todayKey ? 'today' : ''].join(' ');
+    const label = d.toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' }) + (mins > 0 ? ', ' + formatDuration(mins) : '');
+    cells += `<button class="${cls}" data-key="${key}" aria-label="${esc(label)}">${dayHasMoney(key) ? '<span class="dot"></span>' : ''}<span class="n">${d.getDate()}</span><span class="h">${mins > 0 ? esc(hoursText(mins)) : (e.note ? '•' : '')}</span></button>`;
+  });
+  tableContainer.innerHTML = `<div class="cal"><div class="cal-grid">${wd}</div><div class="cal-grid">${cells}</div></div>`;
+  tableContainer.querySelectorAll('.cal-day').forEach(b => { b.onclick = () => openDay(b.dataset.key); });
+  updateTotalBox();
+}
+/* Список змін за місяць: лише дні із записами, найновіші зверху */
+function renderList() {
+  reloadDayData();
+  const todayKey = formatDateKey(new Date());
+  let rows = '';
+  getDays().reverse().forEach(d => {
+    const key = formatDateKey(d), e = data[key] || {};
+    const mins = calcPeriod(e.start, e.end, e.break);
+    const inc = dayIncome(key, mins), exp = dayExpenses(key);
+    const isToday = key === todayKey;
+    const has = e.start || e.end || e.note || inc > 0 || exp > 0;
+    if (!has && !isToday) return;
+    let sub;
+    if (e.start || e.end) {
+      sub = `${e.start || '—'} – ${e.end || '—'}${e.break ? ' · ' + t('breakShort') + ' ' + formatDuration(e.break) : ''}`;
+    } else sub = isToday && !has ? t('addShift') : '';
+    if (e.note) sub += (sub ? ' · ' : '') + e.note;
+    const side2 = [inc > 0 ? money(inc) : '', exp > 0 ? '−' + money(exp) : ''].filter(Boolean).join(' · ');
+    rows += `<button class="list-row${isToday ? ' today' : ''}" data-key="${key}">
+      <div class="main"><b>${esc(cap(d.toLocaleDateString(lang, { weekday: 'short', day: 'numeric', month: 'long' })))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>
+      <div class="side"><b>${mins > 0 ? esc(formatDuration(mins)) : '—'}</b>${side2 ? `<small>${esc(side2)}</small>` : ''}</div></button>`;
+  });
+  listContainer.innerHTML = `<div class="list">${rows || `<div class="empty">${esc(t('noShifts'))}</div>`}</div>`;
+  listContainer.querySelectorAll('.list-row').forEach(b => { b.onclick = () => openDay(b.dataset.key); });
+  updateTotalBox();
+}
+/* Вікно дня: години, дохід, витрати і примітка. Дохід і витрати — ті самі записи, що й у «Фінансах» */
+let dayKey = null;
+function moneyState(kind, key) {
+  const list = (kind === 'inc' ? incomes : expenses).filter(x => x.date === key);
+  return { sum: list.reduce((a, x) => a + num(x.amount), 0), multi: list.length > 1 };
+}
+function fillDay(key) {
+  const e = data[key] || {};
+  $('dayTitle').textContent = cap(new Date(key + 'T00:00:00').toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' }));
+  $('dStart').value = e.start || '';
+  $('dEnd').value = e.end || '';
+  $('dBreak').value = e.break ? formatDuration(e.break) : '';
+  $('dNote').value = e.note || '';
+  let multi = false;
+  [['inc', 'dInc'], ['exp', 'dExp']].forEach(([k, id]) => {
+    const st = moneyState(k, key);
+    $(id).value = st.sum > 0 ? Math.round(st.sum * 100) / 100 : '';
+    $(id).disabled = st.multi;
+    multi = multi || st.multi;
+  });
+  $('dMulti').textContent = t('multiEntries');
+  $('dMulti').style.display = multi ? '' : 'none';
+  dayLive();
+}
+function dayLive() {
+  const mins = calcPeriod($('dStart').value, $('dEnd').value, parseHM($('dBreak').value));
+  $('dPeriod').textContent = `${t('period')}: ${formatDuration(mins)}`;
+  const earned = workIncome(dayKey, mins);
+  $('dEarned').textContent = earned > 0 ? money(earned) : '';
+}
+function openDay(key) {
+  reloadDayData();
+  dayKey = key;
+  $('dayDate').value = key;
+  fillDay(key);
+  $('dayModal').classList.add('open');
+  tgBack();
+}
+function closeDay() { $('dayModal').classList.remove('open'); tgBack(); }
+function setDayMoney(kind, key, v) {
+  const arr = kind === 'inc' ? incomes : expenses;
+  const list = arr.filter(x => x.date === key);
+  if (list.length > 1) return; // кілька записів редагуються лише у «Фінансах»
+  if (list.length === 1) {
+    if (v > 0) list[0].amount = v;
+    else arr.splice(arr.indexOf(list[0]), 1);
+  } else if (v > 0) {
+    arr.push(kind === 'inc' ? { date: key, amount: v, note: '' } : { date: key, amount: v, category: t('other'), note: '' });
+  }
+  LS.set(kind === 'inc' ? 'hoursIncomes' : 'hoursExpenses', arr);
+}
+function saveDay() {
+  const key = dayKey;
+  if (!key) return;
+  const entry = {
+    start: $('dStart').value || null,
+    end: $('dEnd').value || null,
+    break: parseHM($('dBreak').value),
+    note: $('dNote').value.trim() || null
+  };
+  if (!entry.start && !entry.end && !entry.break && !entry.note) delete data[key];
+  else data[key] = entry;
+  LS.set('hoursData', data);
+  if (!$('dInc').disabled) setDayMoney('inc', key, Math.max(0, parseNum($('dInc').value)));
+  if (!$('dExp').disabled) setDayMoney('exp', key, Math.max(0, parseNum($('dExp').value)));
+  closeDay();
+  const d = new Date(key + 'T00:00:00');
+  if (d.getFullYear() !== currentDate.getFullYear() || d.getMonth() !== currentDate.getMonth()) currentDate = new Date(d.getFullYear(), d.getMonth(), 1);
+  render();
+  rescheduleReminders();
+}
+
+/* ============ Year summary ============ */
+function renderCalendar() {
+  const year = currentDate.getFullYear();
+  const now = new Date();
+  let yearTotal = 0;
+  let html = `<div class="wrap"><div class="months">`;
+  for (let m = 0; m < 12; m++) {
+    const last = new Date(year, m + 1, 0).getDate();
+    let monthMins = 0;
+    for (let d = 1; d <= last; d++) {
+      const e = data[formatDateKey(new Date(year, m, d))] || {};
+      monthMins += calcPeriod(e.start, e.end, e.break);
+    }
+    yearTotal += monthMins;
+    const cur = m === now.getMonth() && year === now.getFullYear();
+    html += `<button class="month-card ${cur ? 'current' : ''}" data-m="${m}">
+      <div style="font-weight:600;font-size:.95rem;text-transform:capitalize">${esc(new Date(year, m, 1).toLocaleDateString(lang, { month: 'short' }))}</div>
+      <div style="font-size:.85rem;color:var(--muted);margin-top:4px">${formatDuration(monthMins)}</div></button>`;
+  }
+  const yp = String(year);
+  const yearIncome = Object.keys(data).filter(k => k.startsWith(yp)).reduce((s, k) => s + workIncome(k, calcPeriod(data[k].start, data[k].end, data[k].break)), 0)
+    + incomes.filter(i => String(i.date).startsWith(yp)).reduce((s, i) => s + num(i.amount), 0);
+  const yearExp = expenses.filter(e => String(e.date).startsWith(yp)).reduce((s, e) => s + num(e.amount), 0);
+  html += `</div><div class="card"><div class="hero"><span>${esc(t('yearTotal'))}</span><b>${formatDuration(yearTotal)}</b></div>
+    <div class="pair"><div><span>${esc(t('incomeLabel'))}</span><b class="green">${esc(money(yearIncome))}</b></div>
+    <div><span>${esc(t('expenseLabel'))}</span><b class="red">${esc(money(yearExp))}</b></div></div></div></div>`;
+  calendarContainer.innerHTML = html;
+  calendarContainer.querySelectorAll('.month-card').forEach(c => {
+    c.onclick = () => { currentDate = new Date(year, Number(c.dataset.m), 1); view = hoursView = 'month'; setActiveView('monthView'); render(); };
+  });
+}
+
+/* ============ Finances ============ */
+function renderExpenses() {
+  expenses = LS.get('hoursExpenses', expenses);
+  incomes = LS.get('hoursIncomes', incomes);
+  savings = LS.get('hoursSavings', savings);
+  data = LS.get('hoursData', data);
+  const year = currentDate.getFullYear(), month = currentDate.getMonth();
+  const pref = monthPrefix(year, month);
+  const last = new Date(year, month + 1, 0).getDate();
+  const today = formatDateKey(new Date());
+
+  let html = `<div class="card"><div class="card-title">${esc(t('addIncome'))}</div>
+      <div class="row"><input type="date" id="incDate" value="${today}"><input type="number" step="any" min="0" inputmode="decimal" id="incAmount" placeholder="${esc(t('amount'))}"></div>
+      <input class="field" type="text" id="incNote" maxlength="100" placeholder="${esc(t('notePlaceholder'))}">
+      <button class="btn" id="addIncBtn">${esc(t('addIncome'))}</button></div>
+    <div class="card"><div class="card-title">${esc(t('setAside'))}</div>
+      <div class="row"><input type="number" step="any" min="0" inputmode="decimal" id="savAmount" placeholder="${esc(t('amount'))}"><input type="text" id="savNote" maxlength="100" placeholder="${esc(t('forWhat'))}"></div>
+      <button class="btn ghost" id="addSavBtn">${esc(t('setAsideBtn'))}</button></div>
+    <div class="card"><div class="card-title">${esc(t('addExpense'))}</div>
+      <div class="row"><input type="date" id="expDate" value="${today}"><input type="number" step="any" min="0" inputmode="decimal" id="expAmount" placeholder="${esc(t('amount'))}"></div>
+      <div class="row"><input type="text" id="expCat" maxlength="50" placeholder="${esc(t('category'))}"><input type="text" id="expNote" maxlength="100" placeholder="${esc(t('notePlaceholder'))}"></div>
+      <button class="btn" id="addExpBtn">${esc(t('add'))}</button></div>
+    <div class="card" style="padding:0;overflow:hidden">
+      <div class="grid4 head"><div>${esc(t('date'))}</div><div>${esc(t('income'))}</div><div>${esc(t('expenseLabel'))}</div><div>${esc(t('difference'))}</div></div>`;
+
+  let monthIncome = 0, monthExp = 0, any = false;
+  for (let d = last; d >= 1; d--) {
+    const date = new Date(year, month, d);
+    const key = formatDateKey(date);
+    const e = data[key] || {};
+    const income = dayIncome(key, calcPeriod(e.start, e.end, e.break));
+    const exp = dayExpenses(key);
+    monthIncome += income; monthExp += exp;
+    if (income === 0 && exp === 0) continue;
+    any = true;
+    const bal = income - exp;
+    html += `<div class="grid4">
+      <div>${esc(date.toLocaleDateString(lang, { day: 'numeric', month: 'short' }))}</div>
+      <div class="green">${income > 0 ? esc(money(income)) : '—'}</div>
+      <div class="red">${exp > 0 ? esc(money(exp)) : '—'}</div>
+      <div class="${bal >= 0 ? 'green' : 'red'}" style="font-weight:600">${esc(money(bal))}</div></div>`;
+  }
+  if (!any) html += `<div class="empty">${esc(t('noData'))}</div>`;
+  html += `</div>`;
+
+  const monthExpenses = expenses.filter(e => String(e.date).startsWith(pref)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  html += `<div class="card" style="padding:0;overflow:hidden"><div class="list-head">${esc(t('recordedExpenses'))}</div>`;
+  if (!monthExpenses.length) html += `<div class="empty">${esc(t('noExpenses'))}</div>`;
+  monthExpenses.forEach(e => {
+    html += `<div class="list-item"><div><div class="red" style="font-weight:600">${esc(money(e.amount))}</div>
+      <div style="font-size:.85rem">${esc(e.category || t('other'))}${e.note ? ' · ' + esc(e.note) : ''}</div>
+      <div class="sub">${esc(e.date)}</div></div>
+      <button class="del" data-kind="exp" data-i="${expenses.indexOf(e)}" aria-label="Delete">✕</button></div>`;
+  });
+  html += `</div>`;
+
+  const monthIncomes = incomes.filter(i => String(i.date).startsWith(pref)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  if (monthIncomes.length) {
+    html += `<div class="card" style="padding:0;overflow:hidden"><div class="list-head">${esc(t('recordedIncomes'))}</div>`;
+    monthIncomes.forEach(i => {
+      html += `<div class="list-item"><div><div class="green" style="font-weight:600">${esc(money(i.amount))}</div>
+        ${i.note ? `<div style="font-size:.85rem">${esc(i.note)}</div>` : ''}<div class="sub">${esc(i.date)}</div></div>
+        <button class="del" data-kind="inc" data-i="${incomes.indexOf(i)}" aria-label="Delete">✕</button></div>`;
+    });
+    html += `</div>`;
+  }
+  if (savings.length) {
+    html += `<div class="card" style="padding:0;overflow:hidden"><div class="list-head">${esc(t('recordedSavings'))}</div>`;
+    savings.slice().reverse().forEach(s => {
+      html += `<div class="list-item"><div><div class="orange" style="font-weight:600">${esc(money(s.amount))}</div>
+        ${s.note ? `<div style="font-size:.85rem">${esc(s.note)}</div>` : ''}<div class="sub">${esc(s.date)}</div></div>
+        <button class="del" data-kind="sav" data-i="${savings.indexOf(s)}" aria-label="Delete">✕</button></div>`;
+    });
+    html += `</div>`;
+  }
+
+  const diff = monthIncome - monthExp;
+  const savTotal = savings.reduce((s, e) => s + num(e.amount), 0);
+  const top = `<div class="card"><div class="hero"><span>${esc(t('differenceLabel'))}</span><b class="${diff >= 0 ? 'green' : 'red'}">${esc(money(diff))}</b></div>
+      <div class="pair"><div><span>${esc(t('incomeLabel'))}</span><b class="green">${esc(money(monthIncome))}</b></div>
+      <div><span>${esc(t('expenseLabel'))}</span><b class="red">${esc(money(monthExp))}</b></div></div>
+      <div class="sum-line" style="margin-top:10px"><span>${esc(t('savedLabel'))}</span><b class="orange">${esc(money(savTotal))}</b></div></div>`;
+  expensesContainer.parentNode.insertBefore($('finLinks'), expensesContainer); // спершу винести, щоб не знищити разом зі старим вмістом
+  expensesContainer.innerHTML = `<div class="wrap">${top}${html}</div>`;
+  const wrapEl = expensesContainer.firstElementChild;
+  wrapEl.insertBefore($('finLinks'), wrapEl.children[1]);
+  $('finLinks').style.display = '';
+
+  $('addExpBtn').onclick = () => {
+    const amount = parseNum($('expAmount').value), date = $('expDate').value;
+    if (amount <= 0 || !date) return toast(t('enterDateAmount'));
+    expenses.push({ date, amount, category: $('expCat').value.trim() || t('other'), note: $('expNote').value.trim() });
+    if (LS.set('hoursExpenses', expenses)) toast(t('expenseSaved'));
+    renderExpenses();
+  };
+  $('addIncBtn').onclick = () => {
+    const amount = parseNum($('incAmount').value), date = $('incDate').value;
+    if (amount <= 0 || !date) return toast(t('enterDateAmount'));
+    incomes.push({ date, amount, note: $('incNote').value.trim() });
+    if (LS.set('hoursIncomes', incomes)) toast(t('incomeSaved'));
+    renderExpenses();
+  };
+  $('addSavBtn').onclick = () => {
+    const amount = parseNum($('savAmount').value);
+    if (amount <= 0) return toast(t('enterAmount'));
+    savings.push({ date: formatDateKey(new Date()), amount, note: $('savNote').value.trim() });
+    if (LS.set('hoursSavings', savings)) toast(t('asideSaved'));
+    renderExpenses();
+  };
+  expensesContainer.querySelectorAll('.del').forEach(btn => {
+    btn.onclick = () => {
+      const i = Number(btn.dataset.i);
+      const map = { exp: [expenses, 'hoursExpenses'], inc: [incomes, 'hoursIncomes'], sav: [savings, 'hoursSavings'] }[btn.dataset.kind];
+      if (!map || i < 0) return;
+      map[0].splice(i, 1);
+      LS.set(map[1], map[0]);
+      renderExpenses();
+    };
+  });
+}
+
+/* ============ Торгівля: закупівля, продаж, додаткові витрати, чистий прибуток ============ */
+function tradeParts(r) {
+  const q = num(r.qty), buy = q * num(r.buy), sell = q * num(r.sell);
+  const extra = num(r.delivery) + num(r.ads) + num(r.other);
+  return { buy, sell, extra, profit: sell - buy - extra };
+}
+function monthTrades() {
+  const pref = monthPrefix(currentDate.getFullYear(), currentDate.getMonth());
+  return trades.filter(r => String(r.date).startsWith(pref));
+}
+function renderTrade() {
+  trades = LS.get('hoursTrades', trades);
+  const list = monthTrades().slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const today = formatDateKey(new Date());
+  const fld = (id, label, type, extra) => `<label class="fl">${esc(label)}<input id="${id}" type="${type}" ${extra || ''}></label>`;
+  const nm = 'step="any" min="0" inputmode="decimal"';
+  let tot = { buy: 0, sell: 0, delivery: 0, ads: 0, other: 0 };
+  list.forEach(r => {
+    const q = num(r.qty);
+    tot.buy += q * num(r.buy); tot.sell += q * num(r.sell);
+    tot.delivery += num(r.delivery); tot.ads += num(r.ads); tot.other += num(r.other);
+  });
+  const extra = tot.delivery + tot.ads + tot.other;
+  const net = tot.sell - tot.buy - extra;
+  const margin = tot.sell > 0 ? net / tot.sell * 100 : 0;
+  const cls = v => v >= 0 ? 'green' : 'red';
+
+  let html = `<div class="wrap">
+    <div class="card">
+      <div class="hero" style="margin-bottom:10px"><span>${esc(t('tradeSummary'))}</span><b class="${cls(net)}">${esc(money(net))}</b></div>
+      <div class="sum-line"><span>${esc(t('revenue'))}</span><b>${esc(money(tot.sell))}</b></div>
+      <div class="sum-line"><span>${esc(t('purchaseCost'))}</span><b class="red">− ${esc(money(tot.buy))}</b></div>
+      <div class="sum-line"><span>${esc(t('deliveryCost'))}</span><b class="red">− ${esc(money(tot.delivery))}</b></div>
+      <div class="sum-line"><span>${esc(t('adsCost'))}</span><b class="red">− ${esc(money(tot.ads))}</b></div>
+      <div class="sum-line"><span>${esc(t('otherCost'))}</span><b class="red">− ${esc(money(tot.other))}</b></div>
+      <div class="sum-line" style="border-top:1px solid var(--border);margin-top:6px;padding-top:8px;font-size:1.15rem"><span><b>${esc(t('netProfit'))}</b></span><b class="${cls(net)}">${esc(money(net))}</b></div>
+      <div class="sum-line" style="color:var(--muted)"><span>${esc(t('margin'))}</span><span>${esc(fmt(margin))}%</span></div>
+    </div>
+
+    <div class="card"><div class="card-title">${esc(t('tradeAddTitle'))}</div>
+      <div class="row">${fld('trDate', t('date'), 'date', `value="${today}"`)}${fld('trName', t('itemName'), 'text', 'maxlength="80"')}</div>
+      <div class="row">${fld('trQty', t('qty'), 'number', `${nm} value="1"`)}${fld('trBuy', t('buyPrice'), 'number', nm)}${fld('trSell', t('sellPrice'), 'number', nm)}</div>
+      <div class="row">${fld('trDelivery', t('deliveryCost'), 'number', nm)}${fld('trAds', t('adsCost'), 'number', nm)}${fld('trOther', t('otherCost'), 'number', nm)}</div>
+      <div class="preview" id="trPreview"></div>
+      <button class="btn" id="addTradeBtn">${esc(t('add'))}</button></div>
+
+    <div class="card" style="padding:0;overflow:hidden"><div class="list-head">${esc(t('tradeList'))}</div>`;
+  if (!list.length) html += `<div class="empty">${esc(t('noTrades'))}</div>`;
+  list.forEach(r => {
+    const x = tradeParts(r);
+    html += `<div class="list-item"><div style="min-width:0">
+      <div style="font-weight:600;overflow-wrap:anywhere">${esc(r.name || '—')}</div>
+      <div class="sub">${esc(r.date)} · ${esc(fmt(r.qty))} ${esc(t('pcs'))} × ${esc(fmt(r.buy))} → ${esc(fmt(r.sell))}</div>
+      ${x.extra > 0 ? `<div class="sub">${esc(t('extraCosts'))}: ${esc(money(x.extra))}${num(r.delivery) ? ' · ' + esc(t('deliveryCost')) + ' ' + esc(fmt(r.delivery)) : ''}${num(r.ads) ? ' · ' + esc(t('adsCost')) + ' ' + esc(fmt(r.ads)) : ''}${num(r.other) ? ' · ' + esc(t('otherCost')) + ' ' + esc(fmt(r.other)) : ''}</div>` : ''}
+    </div>
+    <div style="text-align:right;white-space:nowrap"><b class="${cls(x.profit)}">${esc(money(x.profit))}</b>
+      <button class="del" data-i="${trades.indexOf(r)}" aria-label="Delete">✕</button></div></div>`;
+  });
+  html += `</div></div>`;
+  tradeContainer.innerHTML = html;
+
+  const val = id => parseNum($(id).value);
+  const preview = () => {
+    const x = tradeParts({ qty: val('trQty'), buy: val('trBuy'), sell: val('trSell'), delivery: val('trDelivery'), ads: val('trAds'), other: val('trOther') });
+    const el = $('trPreview');
+    el.className = 'preview ' + cls(x.profit);
+    el.textContent = `${t('thisSale')}: ${money(x.profit)}`;
+  };
+  ['trQty', 'trBuy', 'trSell', 'trDelivery', 'trAds', 'trOther'].forEach(id => $(id).addEventListener('input', preview));
+  preview();
+  $('addTradeBtn').onclick = () => {
+    const name = $('trName').value.trim(), date = $('trDate').value, qty = val('trQty');
+    if (!name || !date || qty <= 0 || ($('trBuy').value === '' && $('trSell').value === '')) return toast(t('tradeEnter'));
+    trades.push({ date, name, qty, buy: val('trBuy'), sell: val('trSell'), delivery: val('trDelivery'), ads: val('trAds'), other: val('trOther') });
+    if (LS.set('hoursTrades', trades)) toast(t('tradeSaved'));
+    renderTrade();
+  };
+  tradeContainer.querySelectorAll('.del').forEach(b => {
+    b.onclick = () => {
+      const i = Number(b.dataset.i);
+      if (i < 0) return;
+      trades.splice(i, 1);
+      LS.set('hoursTrades', trades);
+      renderTrade();
+    };
+  });
+}
+
+/* ============ Борги ============ */
+function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function debtShort(k) { return k ? new Date(k + 'T00:00:00').toLocaleDateString(lang, { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'; }
+function debtDateFmt(k) { return k ? new Date(k + 'T00:00:00').toLocaleDateString(lang) : '—'; }
+function isOverdue(d) { return !d.paid && d.due && d.due < formatDateKey(new Date()); }
+function renderDebts() {
+  debts = LS.get('hoursDebts', debts);
+  const today = formatDateKey(new Date());
+  const open = debts.filter(d => !d.paid), done = debts.filter(d => d.paid);
+  const sumDir = dir => open.filter(d => d.dir === dir).reduce((a, d) => a + num(d.amount), 0);
+  const toMe = sumDir('toMe'), iOwe = sumDir('iOwe'), bal = toMe - iOwe;
+  const byDate = (a, b) => String(b.date).localeCompare(String(a.date));
+  const fld = (id, label, type, extra) => `<label class="fl">${esc(label)}<input id="${id}" type="${type}" ${extra || ''}></label>`;
+
+  const table = (list, closed) => {
+    if (!list.length) return `<div class="empty">${esc(t('noDebts'))}</div>`;
+    let h = `<div class="table-wrap" style="box-shadow:none;border-radius:0"><table class="debt-table"><thead><tr>
+      <th>${esc(t('debtName'))}</th><th>${esc(t('amount'))}</th><th>${esc(t('debtReason'))}</th>
+      <th>${esc(t('debtDate'))}<br>→ ${esc(closed ? t('paidOn') : t('dueDate'))}</th><th></th></tr></thead><tbody>`;
+    list.slice().sort(byDate).forEach(d => {
+      const od = isOverdue(d), end = closed ? d.paidDate : d.due;
+      h += `<tr>
+        <td class="l">${esc(d.name)}</td>
+        <td><b class="${d.dir === 'toMe' ? 'green' : 'red'}">${esc(money(d.amount))}</b></td>
+        <td class="l">${esc(d.reason || '—')}</td>
+        <td>${esc(debtShort(d.date))}<br><small class="${od ? 'red' : ''}" style="${od ? 'font-weight:700;color:#ff3b30' : ''}">→ ${esc(debtShort(end))}</small>${od ? `<br><small style="color:#ff3b30;font-weight:700">${esc(t('overdue'))}</small>` : ''}</td>
+        <td><div class="acts">${closed
+          ? `<button class="act" data-act="reopen" data-id="${esc(d.id)}" title="${esc(t('reopen'))}">↩️</button>`
+          : `<button class="act" data-act="pay" data-id="${esc(d.id)}" title="${esc(t('markPaid'))}">✅</button>`}
+          <button class="del" data-act="del" data-id="${esc(d.id)}" aria-label="Delete">✕</button></div></td></tr>`;
+    });
+    return h + '</tbody></table></div>';
+  };
+
+  let html = `<div class="wrap">
+    <div class="card"><div class="hero"><span>${esc(t('debtBalance'))}</span><b class="${bal >= 0 ? 'green' : 'red'}">${esc(money(bal))}</b></div>
+      <div class="pair"><div><span>${esc(t('owedToMe'))}</span><b class="green">${esc(money(toMe))}</b></div>
+      <div><span>${esc(t('iOwe'))}</span><b class="red">${esc(money(iOwe))}</b></div></div></div>
+    <div class="card"><div class="card-title">${esc(t('addDebt'))}</div>
+      <div class="row"><label class="fl">${esc(t('debtType'))}<select id="dbDir"><option value="toMe">${esc(t('owedToMe'))}</option><option value="iOwe">${esc(t('iOwe'))}</option></select></label>
+        ${fld('dbName', t('debtName'), 'text', 'maxlength="60"')}</div>
+      <div class="row">${fld('dbAmount', t('amount'), 'number', 'step="any" min="0" inputmode="decimal"')}${fld('dbReason', t('debtReason'), 'text', 'maxlength="120"')}</div>
+      <div class="row">${fld('dbDate', t('debtDate'), 'date', `value="${today}"`)}${fld('dbDue', t('dueDate'), 'date')}</div>
+      <button class="btn" id="addDebtBtn">${esc(t('add'))}</button></div>
+
+
+
+    <div class="card" style="padding:0;overflow:hidden"><div class="list-head">${esc(t('owedToMe'))}</div>${table(open.filter(d => d.dir === 'toMe'), false)}</div>
+    <div class="card" style="padding:0;overflow:hidden"><div class="list-head">${esc(t('iOwe'))}</div>${table(open.filter(d => d.dir === 'iOwe'), false)}</div>`;
+  if (done.length) html += `<div class="card" style="padding:0;overflow:hidden"><div class="list-head">${esc(t('paidDebts'))}</div>${table(done, true)}</div>`;
+  html += `</div>`;
+  debtsContainer.innerHTML = html;
+
+  $('addDebtBtn').onclick = () => {
+    const name = $('dbName').value.trim(), amount = parseNum($('dbAmount').value), date = $('dbDate').value;
+    if (!name || amount <= 0 || !date) return toast(t('debtEnter'));
+    debts.push({ id: newId(), dir: $('dbDir').value, name, amount, reason: $('dbReason').value.trim(), date, due: $('dbDue').value || '', paid: false, paidDate: '' });
+    if (LS.set('hoursDebts', debts)) toast(t('debtSaved'));
+    renderDebts();
+  };
+  debtsContainer.querySelectorAll('[data-act]').forEach(b => {
+    b.onclick = () => {
+      const d = debts.find(x => x.id === b.dataset.id);
+      if (!d) return;
+      if (b.dataset.act === 'pay') { d.paid = true; d.paidDate = formatDateKey(new Date()); toast(t('debtPaidToast')); }
+      else if (b.dataset.act === 'reopen') { d.paid = false; d.paidDate = ''; }
+      else debts = debts.filter(x => x.id !== d.id);
+      LS.set('hoursDebts', debts);
+      renderDebts();
+    };
+  });
+}
+function debtRows() {
+  return debts.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+function exportDebtsCsv() {
+  const rows = [['Date', 'Type', 'Name', 'Amount', 'Reason', 'DueDate', 'Paid', 'PaidDate']];
+  debtRows().forEach(d => rows.push([d.date, d.dir === 'toMe' ? 'owed to me' : 'I owe', d.name, num(d.amount), d.reason || '', d.due || '', d.paid ? 'yes' : 'no', d.paidDate || '']));
+  const csv = rows.map(r => r.map((c, i) => ([2, 4].includes(i) ? csvCell(c) : String(c))).join(';')).join('\r\n');
+  saveFile(`debts-${formatDateKey(new Date())}.csv`, new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' })).then(ok => ok && toast(t('exportDone')));
+}
+function buildDebtsReport() {
+  const open = debts.filter(d => !d.paid);
+  const toMe = open.filter(d => d.dir === 'toMe').reduce((a, d) => a + num(d.amount), 0);
+  const iOwe = open.filter(d => d.dir === 'iOwe').reduce((a, d) => a + num(d.amount), 0);
+  return {
+    title: `${t('debtsTitle')} · ${new Date().toLocaleDateString(lang)} (${sym()})`,
+    headers: [t('debtDate'), t('debtType'), t('debtName'), t('amount'), t('debtReason'), t('dueDate'), ''],
+    widths: [0.11, 0.13, 0.16, 0.11, 0.22, 0.16, 0.11], left: [2, 4],
+    small: true,
+    rows: debtRows().map(d => [debtShort(d.date), d.dir === 'toMe' ? t('owedToMe') : t('iOwe'), d.name, fmt(d.amount), d.reason || '—', debtShort(d.due), d.paid ? '✓' : '']),
+    summary: [[t('owedToMe'), money(toMe)], [t('iOwe'), money(iOwe)], [t('debtBalance'), money(toMe - iOwe)]]
+  };
+}
+
+/* ============ Render ============ */
+function settingsSummary() {
+  const r = rateFor(formatDateKey(new Date()));
+  $('setRateVal').textContent = `${fmt(r)} ${sym()}${t('perHour')} · ${fmt(settings.goal)}${t('hoursShort')}`;
+  $('setRemVal').textContent = settings.reminder.on ? settings.reminder.time : t('reminderOff');
+}
+function render() {
+  updateTitle();
+  ['tableContainer', 'listContainer', 'calendarContainer', 'expensesContainer', 'tradeContainer', 'debtsContainer', 'settingsContainer', 'finLinks']
+    .forEach(id => { $(id).style.display = 'none'; });
+  const hoursV = view === 'month' || view === 'list' || view === 'summary';
+  const shifts = view === 'month' || view === 'list';
+  $('viewSwitch').style.display = hoursV ? '' : 'none';
+  $('statsBox').style.display = shifts ? '' : 'none';
+  $('fabAdd').style.display = shifts ? '' : 'none';
+  $('monthNav').style.display = view === 'debts' || view === 'settings' ? 'none' : '';
+  $('backBtn').style.display = view === 'trade' || view === 'debts' ? '' : 'none';
+  $('exportRow').style.display = hoursV || view === 'trade' || view === 'debts' ? '' : 'none';
+  $('hoursBtn').classList.toggle('active', hoursV);
+  $('expensesBtn').classList.toggle('active', view === 'expenses' || view === 'trade' || view === 'debts');
+  $('settingsTab').classList.toggle('active', view === 'settings');
+  const ds = getDays();
+  const r1 = rateFor(formatDateKey(ds[0])), r2 = rateFor(formatDateKey(ds[ds.length - 1]));
+  $('rateShown').textContent = (r1 !== r2 ? `${fmt(r1)} → ${fmt(r2)}` : fmt(r2)) + ' ' + sym();
+  if (view === 'summary') { calendarContainer.style.display = 'block'; renderCalendar(); }
+  else if (view === 'expenses') { expensesContainer.style.display = 'block'; renderExpenses(); }
+  else if (view === 'trade') { tradeContainer.style.display = 'block'; renderTrade(); }
+  else if (view === 'debts') { debtsContainer.style.display = 'block'; renderDebts(); }
+  else if (view === 'settings') { settingsContainer.style.display = 'flex'; settingsSummary(); }
+  else if (view === 'list') { listContainer.style.display = 'block'; renderList(); }
+  else { tableContainer.style.display = 'block'; renderMonthCal(); }
+  tgBack();
+}
+
+/* ============ File saving (browser + Capacitor) ============ */
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1]);
+    r.onerror = reject;
+    r.readAsDataURL(blob);
+  });
+}
+async function saveFile(filename, blob) {
+  const cap = window.Capacitor;
+  const native = cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform();
+  if (native) {
+    const P = cap.Plugins || {};
+    if (!P.Filesystem || !P.Share) { toast(t('pluginMissing')); return false; }
+    try {
+      const base64 = await blobToBase64(blob);
+      const res = await P.Filesystem.writeFile({ path: filename, data: base64, directory: 'CACHE' });
+      await P.Share.share({ title: filename, url: res.uri, dialogTitle: filename });
+      return true;
+    } catch (e) {
+      if (e && /cancel/i.test(String(e.message || e))) return false;
+      toast(t('exportFail'));
+      return false;
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1500);
+  return true;
+}
+
+/* ============ CSV ============ */
+function csvCell(v) {
+  let s = String(v == null ? '' : v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // захист від CSV-ін'єкцій у Excel
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+function exportTradeCsv() {
+  const rows = [['Date', 'Item', 'Qty', 'BuyPrice', 'SellPrice', 'Purchases', 'Revenue', 'Delivery', 'Ads', 'Other', 'NetProfit']];
+  monthTrades().slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).forEach(r => {
+    const x = tradeParts(r);
+    rows.push([r.date, r.name || '', num(r.qty), num(r.buy), num(r.sell), x.buy, x.sell, num(r.delivery), num(r.ads), num(r.other), Math.round(x.profit * 100) / 100]);
+  });
+  const csv = rows.map(r => r.map((c, i) => (i === 1 ? csvCell(c) : String(c))).join(';')).join('\r\n');
+  const name = `trade-${monthPrefix(currentDate.getFullYear(), currentDate.getMonth())}.csv`;
+  saveFile(name, new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' })).then(ok => ok && toast(t('exportDone')));
+}
+function exportCsv() {
+  if (view === 'trade') return exportTradeCsv();
+  if (view === 'debts') return exportDebtsCsv();
+  const rows = [['Date', 'Day', 'Arrival', 'Departure', 'Break(min)', 'Period(min)', 'Period', 'Earned', 'Expenses', 'Note']];
+  getDays().forEach(d => {
+    const key = formatDateKey(d);
+    const e = data[key] || {};
+    const mins = calcPeriod(e.start, e.end, e.break);
+    rows.push([key, d.toLocaleDateString(lang, { weekday: 'short' }), e.start || '', e.end || '', num(e.break), mins, formatDuration(mins),
+      (Math.round(dayIncome(key, mins) * 100) / 100), (Math.round(dayExpenses(key) * 100) / 100), e.note || '']);
+  });
+  const csv = rows.map(r => r.map((c, i) => (i === 9 ? csvCell(c) : String(c))).join(';')).join('\r\n');
+  const name = `hours-${monthPrefix(currentDate.getFullYear(), currentDate.getMonth())}.csv`;
+  saveFile(name, new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' })).then(ok => ok && toast(t('exportDone')));
+}
+
+/* ============ PDF (малюємо на canvas -> JPEG -> PDF; працює і в Android WebView) ============ */
+function buildReport() {
+  const year = currentDate.getFullYear(), month = currentDate.getMonth();
+  const last = new Date(year, month + 1, 0).getDate();
+  const rows = []; let tm = 0, ti = 0, te = 0;
+  for (let d = 1; d <= last; d++) {
+    const date = new Date(year, month, d), key = formatDateKey(date);
+    const e = data[key] || {};
+    const mins = calcPeriod(e.start, e.end, e.break);
+    const inc = dayIncome(key, mins), exp = dayExpenses(key);
+    tm += mins; ti += inc; te += exp;
+    if (mins || inc || exp) rows.push([date.toLocaleDateString(lang), formatDuration(mins), money(inc), money(exp), money(inc - exp)]);
+  }
+  return {
+    title: `${t('report')} ${currentDate.toLocaleDateString(lang, { month: 'long', year: 'numeric' })}`,
+    headers: [t('date'), t('hours'), t('incomeLabel'), t('expenseLabel'), t('difference')],
+    widths: [0.22, 0.18, 0.2, 0.2, 0.2], left: [],
+    rows,
+    summary: [[t('totalHours'), formatDuration(tm)], [t('incomeLabel'), money(ti)], [t('expenseLabel'), money(te)], [t('difference'), money(ti - te)]]
+  };
+}
+function buildTradeReport() {
+  const list = monthTrades().slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  let buy = 0, sell = 0, dl = 0, ad = 0, ot = 0;
+  const rows = list.map(r => {
+    const x = tradeParts(r);
+    buy += x.buy; sell += x.sell; dl += num(r.delivery); ad += num(r.ads); ot += num(r.other);
+    return [new Date(r.date + 'T00:00:00').toLocaleDateString(lang, { day: 'numeric', month: 'short' }), r.name || '—', fmt(r.qty), fmt(r.buy), fmt(r.sell), fmt(x.extra), fmt(x.profit)];
+  });
+  const net = sell - buy - dl - ad - ot;
+  return {
+    title: `${t('tradeTitle')} · ${currentDate.toLocaleDateString(lang, { month: 'long', year: 'numeric' })} (${sym()})`,
+    headers: [t('date'), t('itemName'), t('qty'), t('buyPrice').replace(/\s*\(.*\)/, ''), t('sellPrice').replace(/\s*\(.*\)/, ''), t('expenseLabel'), t('netProfit')],
+    widths: [0.11, 0.2, 0.08, 0.15, 0.15, 0.14, 0.17], left: [1],
+    small: true,
+    rows,
+    summary: [[t('revenue'), money(sell)], [t('purchaseCost'), money(buy)], [t('deliveryCost'), money(dl)], [t('adsCost'), money(ad)], [t('otherCost'), money(ot)],
+      [t('netProfit'), money(net)], [t('margin'), fmt(sell > 0 ? net / sell * 100 : 0) + '%']]
+  };
+}
+function renderReportPages(rep) {
+  const W = 1240, H = 1754, M = 80, RH = 52, FS = rep.small ? 22 : 26;
+  const pages = [];
+  let c, ctx, y;
+  const font = (px, bold) => `${bold ? 'bold ' : ''}${px}px "Segoe UI", Roboto, Arial, sans-serif`;
+  let acc = 0;
+  const cols = rep.widths.map(f => { const col = { x: M + acc * (W - 2 * M), w: f * (W - 2 * M) }; acc += f; return col; });
+  function fit(text, maxW) {
+    text = String(text);
+    if (ctx.measureText(text).width <= maxW) return text;
+    while (text.length > 1 && ctx.measureText(text + '…').width > maxW) text = text.slice(0, -1);
+    return text + '…';
+  }
+  function cell(text, i, bold, size) {
+    const col = cols[i], left = rep.left.includes(i);
+    ctx.font = font(size || FS, bold);
+    ctx.textAlign = left ? 'left' : 'center';
+    ctx.fillText(fit(text, col.w - 14), left ? col.x + 8 : col.x + col.w / 2, y + RH / 2);
+  }
+  function newPage(first) {
+    c = document.createElement('canvas'); c.width = W; c.height = H;
+    ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#111'; ctx.textBaseline = 'middle';
+    pages.push(c);
+    y = M;
+    if (first) {
+      ctx.font = font(rep.small ? 40 : 52, true); ctx.textAlign = 'center';
+      ctx.fillText(fit(rep.title, W - 2 * M), W / 2, y + 30); y += 100;
+    }
+    ctx.fillStyle = '#333'; ctx.fillRect(M, y, W - 2 * M, RH);
+    ctx.fillStyle = '#fff';
+    rep.headers.forEach((h, i) => cell(h, i, true, FS - (rep.small ? 3 : 4)));
+    y += RH;
+  }
+  function row(vals) {
+    ctx.strokeStyle = '#ddd'; ctx.lineWidth = 2; ctx.strokeRect(M, y, W - 2 * M, RH);
+    ctx.fillStyle = '#111';
+    vals.forEach((v, i) => cell(v, i, false));
+    y += RH;
+  }
+  newPage(true);
+  if (!rep.rows.length) { ctx.fillStyle = '#666'; ctx.font = font(28); ctx.textAlign = 'center'; ctx.fillText(t('noDataShort'), W / 2, y + 50); y += 100; }
+  rep.rows.forEach(r => {
+    if (y + RH > H - M - 60) newPage(false);
+    row(r);
+  });
+  if (y + 56 * rep.summary.length + 80 > H - M) newPage(false);
+  y += 40;
+  ctx.textAlign = 'left'; ctx.fillStyle = '#111';
+  rep.summary.forEach(([k, v]) => { ctx.font = font(30, true); ctx.fillText(`${k}: ${v}`, M, y + 24); y += 56; });
+  pages.forEach((pc, i) => {
+    const g = pc.getContext('2d'); g.fillStyle = '#888'; g.font = font(22); g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(`${i + 1} / ${pages.length}`, W / 2, H - 40);
+  });
+  return pages;
+}
+function canvasesToPdf(canvases) {
+  const enc = new TextEncoder();
+  const parts = []; const offsets = []; let len = 0;
+  const push = x => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+  const PW = 595.28, PH = 841.89, n = canvases.length;
+  offsets[1] = len; push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'.replace(/[\x80-\xff]/g, '?'));
+  offsets[1] = len; push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  const kids = canvases.map((_, i) => `${3 + 3 * i} 0 R`).join(' ');
+  offsets[2] = len; push(`2 0 obj\n<< /Type /Pages /Kids [${kids}] /Count ${n} >>\nendobj\n`);
+  canvases.forEach((cv, i) => {
+    const pg = 3 + 3 * i, ct = pg + 1, im = pg + 2;
+    const bin = atob(cv.toDataURL('image/jpeg', 0.92).split(',')[1]);
+    const bytes = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+    offsets[pg] = len;
+    push(`${pg} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${ct} 0 R >>\nendobj\n`);
+    const stream = `q ${PW} 0 0 ${PH} 0 0 cm /Im0 Do Q`;
+    offsets[ct] = len;
+    push(`${ct} 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`);
+    offsets[im] = len;
+    push(`${im} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${cv.width} /Height ${cv.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${bytes.length} >>\nstream\n`);
+    push(bytes);
+    push('\nendstream\nendobj\n');
+  });
+  const total = 3 + 3 * n;
+  const xref = len;
+  let x = `xref\n0 ${total}\n0000000000 65535 f \n`;
+  for (let i = 1; i < total; i++) x += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  push(x + `trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+function exportPdf() {
+  try {
+    const rep = view === 'trade' ? buildTradeReport() : view === 'debts' ? buildDebtsReport() : buildReport();
+    const blob = canvasesToPdf(renderReportPages(rep));
+    const name = view === 'debts' ? `debts-${formatDateKey(new Date())}.pdf` : `${view === 'trade' ? 'trade' : 'report'}-${monthPrefix(currentDate.getFullYear(), currentDate.getMonth())}.pdf`;
+    saveFile(name, blob).then(ok => ok && toast(t('exportDone')));
+  } catch (e) {
+    console.error(e);
+    toast(t('exportFail'));
+  }
+}
+
+/* ============ Backup / restore ============ */
+function backupData() {
+  const backup = { app: 'TimeCash', version: 2, data, settings, expenses, incomes, savings, trades, debts, exported: new Date().toISOString() };
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  saveFile(`timecash-backup-${formatDateKey(new Date())}.json`, blob).then(ok => ok && toast(t('backupDone')));
+}
+function restoreData(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const b = JSON.parse(String(reader.result));
+      const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+      if (!isObj(b) || !isObj(b.data) || (b.expenses && !Array.isArray(b.expenses)) || (b.incomes && !Array.isArray(b.incomes)) || (b.savings && !Array.isArray(b.savings)) || (b.trades && !Array.isArray(b.trades)) || (b.debts && !Array.isArray(b.debts))) throw new Error('bad');
+      askConfirm(t('restoreConfirm'), ok => { if (!ok) return;
+      data = b.data;
+      expenses = b.expenses || []; incomes = b.incomes || []; savings = b.savings || []; trades = b.trades || []; debts = b.debts || [];
+      if (isObj(b.settings)) settings = normalizeSettings(b.settings);
+      if (!currencies[settings.currency]) settings.currency = 'UAH';
+      LS.set('hoursData', data); LS.set('hoursExpenses', expenses); LS.set('hoursIncomes', incomes);
+      LS.set('hoursSavings', savings); LS.set('hoursTrades', trades); LS.set('hoursDebts', debts); LS.set('hoursSettings', settings);
+      applyCurrencyButtons(); applyAccent(); render();
+      toast(t('restoreOk'));
+      rescheduleReminders();
+      });
+    } catch (e) { toast(t('restoreBad')); }
+  };
+  reader.onerror = () => toast(t('restoreBad'));
+  reader.readAsText(file);
+}
+
+/* ============ Events ============ */
+
+document.querySelectorAll('[data-lang]').forEach(b => {
+  b.onclick = () => { lang = b.dataset.lang; LS.setStr('lang', lang); applyLang(); render(); };
+});
+document.querySelectorAll('.theme-btns button').forEach(b => {
+  b.onclick = () => { theme = b.dataset.theme; LS.setStr('theme', theme); applyTheme(); };
+});
+document.querySelectorAll('#accentColors button').forEach(btn => {
+  btn.onclick = () => { settings.accentColor = btn.dataset.color; LS.set('hoursSettings', settings); applyAccent(); };
+});
+document.querySelectorAll('#currencyBtns button').forEach(btn => {
+  btn.onclick = () => {
+    settings.currency = btn.dataset.cur;
+    LS.set('hoursSettings', settings);
+    applyCurrencyButtons();
+    toast(`${t('currencySaved')}: ${btn.textContent}`);
+    render();
+  };
+});
+
+function shift(dir) {
+  const y = currentDate.getFullYear(), m = currentDate.getMonth();
+  if (view === 'summary') currentDate = new Date(y + dir, m, 1);
+  else currentDate = new Date(y, m + dir, 1); // 1-е число: без переповнення 31 -> наступний місяць
+  render();
+}
+$('prevWeek').onclick = () => shift(-1);
+$('nextWeek').onclick = () => shift(1);
+
+$('monthView').onclick = () => { view = hoursView = 'month'; setActiveView('monthView'); render(); window.scrollTo(0, 0); };
+$('listView').onclick = () => { view = hoursView = 'list'; setActiveView('listView'); render(); window.scrollTo(0, 0); };
+$('summaryView').onclick = () => { view = hoursView = 'summary'; setActiveView('summaryView'); render(); window.scrollTo(0, 0); };
+$('hoursBtn').onclick = () => { view = hoursView; setActiveView({ month: 'monthView', list: 'listView', summary: 'summaryView' }[hoursView]); render(); window.scrollTo(0, 0); };
+$('settingsTab').onclick = () => { view = 'settings'; render(); window.scrollTo(0, 0); };
+$('backBtn').onclick = () => { view = 'expenses'; render(); window.scrollTo(0, 0); };
+$('fabAdd').onclick = () => {
+  const now = new Date();
+  const same = now.getFullYear() === currentDate.getFullYear() && now.getMonth() === currentDate.getMonth();
+  openDay(formatDateKey(same ? now : currentDate));
+};
+['dStart', 'dEnd', 'dBreak'].forEach(id => $(id).addEventListener('input', dayLive));
+$('dayDate').onchange = () => { if ($('dayDate').value) { dayKey = $('dayDate').value; fillDay(dayKey); } };
+$('dSave').onclick = saveDay;
+$('dCancel').onclick = closeDay;
+$('dClear').onclick = () => {
+  ['dStart', 'dEnd', 'dBreak', 'dNote'].forEach(id => { $(id).value = ''; });
+  ['dInc', 'dExp'].forEach(id => { if (!$(id).disabled) $(id).value = ''; });
+  dayLive();
+};
+$('dayModal').onclick = e => { if (e.target.id === 'dayModal') closeDay(); };
+$('debtsBtn').onclick = () => {
+  view = 'debts';
+  render(); window.scrollTo(0, 0);
+};
+$('tradeBtn').onclick = () => {
+  view = 'trade';
+  render(); window.scrollTo(0, 0);
+};
+$('expensesBtn').onclick = () => {
+  view = 'expenses';
+  render(); window.scrollTo(0, 0);
+};
+
+function renderRateHistory() {
+  const box = $('rateHistory');
+  if (!settings.rates.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div style="font-weight:600;font-size:.85rem;margin-bottom:4px">${esc(t('rateHistory'))}</div>` +
+    settings.rates.slice().reverse().map(r => `<div class="hist-item"><span>${r.from === BEGIN ? esc(t('fromStart')) : esc(new Date(r.from + 'T00:00:00').toLocaleDateString(lang))} — <b>${esc(fmt(r.rate))} ${esc(sym())}${esc(t('perHour'))}</b></span><button class="del" data-from="${esc(r.from)}" aria-label="Delete">✕</button></div>`).join('');
+  box.querySelectorAll('.del').forEach(b => {
+    b.onclick = () => {
+      settings.rates = settings.rates.filter(r => r.from !== b.dataset.from);
+      LS.set('hoursSettings', settings);
+      renderRateHistory(); render();
+    };
+  });
+}
+$('settingsBtn').onclick = () => {
+  const today = formatDateKey(new Date());
+  $('rateInput').value = rateFor(today) || '';
+  $('rateFrom').value = settings.rates.length ? today : '';
+  $('goalInput').value = settings.goal || '';
+  $('remOn').checked = settings.reminder.on;
+  $('remTime').value = settings.reminder.time;
+  $('remWork').checked = settings.reminder.workdays;
+  $('remOpts').style.display = settings.reminder.on ? '' : 'none';
+  renderRateHistory();
+  closeMenu();
+  $('settingsModal').classList.add('open');
+  tgBack();
+};
+$('rateEditBtn').onclick = () => $('settingsBtn').click();
+$('remRowBtn').onclick = () => $('settingsBtn').click();
+$('remOn').onchange = () => { $('remOpts').style.display = $('remOn').checked ? '' : 'none'; };
+$('setCancel').onclick = () => $('settingsModal').classList.remove('open');
+$('setSave').onclick = async () => {
+  const rate = Math.max(0, parseNum($('rateInput').value));
+  const from = $('rateFrom').value || BEGIN;
+  const existing = settings.rates.find(r => r.from === from);
+  if (existing) existing.rate = rate;
+  else if (rate !== rateFor(from) || (!settings.rates.length && rate > 0)) {
+    settings.rates.push({ from, rate });
+    settings.rates.sort((a, b) => a.from.localeCompare(b.from));
+  }
+  settings.goal = Math.max(0, parseNum($('goalInput').value)) || 160;
+  const wasOn = settings.reminder.on;
+  settings.reminder = { on: $('remOn').checked, time: $('remTime').value || '19:30', workdays: $('remWork').checked };
+  let msg = t('rateSaved');
+  if (settings.reminder.on) {
+    const P = notifPlugin();
+    if (!P) msg = t('reminderBrowser');
+    else if (!(await ensureNotifPermission(P))) { settings.reminder.on = false; msg = t('reminderDenied'); }
+    else if (!wasOn) msg = t('reminderSet');
+  }
+  LS.set('hoursSettings', settings);
+  $('settingsModal').classList.remove('open');
+  render();
+  toast(msg);
+  rescheduleReminders();
+};
+$('settingsModal').onclick = e => { if (e.target.id === 'settingsModal') e.target.classList.remove('open'); };
+
+$('exportBtn').onclick = exportCsv;
+$('exportMenuBtn').onclick = () => { closeMenu(); if (view === 'expenses' || view === 'summary') { view = 'month'; setActiveView('monthView'); render(); } exportCsv(); };
+$('pdfExportBtn').onclick = exportPdf;
+$('pdfBtn').onclick = () => { closeMenu(); exportPdf(); };
+$('backupBtn').onclick = () => { closeMenu(); backupData(); };
+$('restoreBtn').onclick = () => { closeMenu(); $('restoreFile').click(); };
+$('restoreFile').onchange = e => { const f = e.target.files[0]; if (f) restoreData(f); e.target.value = ''; };
+
+/* ============ Покупки (RevenueCat: @revenuecat/purchases-capacitor) ============ */
+function purchasesPlugin() {
+  const P = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Purchases;
+  return BILLING.enabled && BILLING.apiKey && P ? P : null;
+}
+function hasPremium(info) {
+  const a = info && info.entitlements && info.entitlements.active;
+  return !!(a && a[BILLING.entitlement]);
+}
+async function initBilling() {
+  const P = purchasesPlugin();
+  $('subBtn').style.display = $('restorePurchasesBtn').style.display = P ? '' : 'none';
+  $('billingList').style.display = P ? '' : 'none';
+  if (!P) return;
+  try {
+    await P.configure({ apiKey: BILLING.apiKey });
+    const r = await P.getCustomerInfo();
+    isPremium = hasPremium(r && r.customerInfo);
+  } catch (e) { /* офлайн: лишаємо як є */ }
+}
+async function subscribe() {
+  closeMenu();
+  const P = purchasesPlugin();
+  if (!P) { toast(t('purchaseUnavailable')); return; }
+  if (isPremium) { toast(t('subActive')); return; }
+  try {
+    const off = await P.getOfferings();
+    const cur = off && off.current;
+    const pkg = cur && (cur.annual || (cur.availablePackages || [])[0]);
+    if (!pkg) { toast(t('purchaseUnavailable')); return; }
+    const r = await P.purchasePackage({ aPackage: pkg }); // ціну і підтвердження показує Google Play
+    if (hasPremium(r && r.customerInfo)) { isPremium = true; render(); toast(t('subDone')); }
+  } catch (e) {
+    if (!(e && e.userCancelled)) toast(t('purchaseFail'));
+  }
+}
+async function restorePurchases() {
+  closeMenu();
+  const P = purchasesPlugin();
+  if (!P) { toast(t('purchaseUnavailable')); return; }
+  try {
+    const r = await P.restorePurchases();
+    if (hasPremium(r && r.customerInfo)) { isPremium = true; render(); toast(t('purchaseRestored')); }
+    else toast(t('purchaseNone'));
+  } catch (e) { toast(t('purchaseFail')); }
+}
+$('subBtn').onclick = subscribe;
+$('restorePurchasesBtn').onclick = restorePurchases;
+
+/* ============ Нагадування (Capacitor: @capacitor/local-notifications) ============ */
+const REM_BASE = 9001, REM_DAYS = 14;
+function notifPlugin() {
+  return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications) || null;
+}
+async function ensureNotifPermission(P) {
+  try {
+    let st = await P.checkPermissions();
+    if (st.display === 'granted') return true;
+    st = await P.requestPermissions();
+    return st.display === 'granted';
+  } catch (e) { return false; }
+}
+/* Плануємо окремі сповіщення на 14 днів уперед. День пропускається, якщо години вже внесено
+   або це вихідний (за налаштуванням). Перепланування — при запуску та після кожної зміни годин. */
+async function rescheduleReminders() {
+  const P = notifPlugin();
+  if (!P) return;
+  try { await P.cancel({ notifications: Array.from({ length: REM_DAYS }, (_, i) => ({ id: REM_BASE + i })) }); } catch (e) {}
+  const r = settings.reminder;
+  if (!r || !r.on) return;
+  const [hh, mm] = r.time.split(':').map(Number);
+  const now = new Date();
+  const list = [];
+  for (let i = 0; i < REM_DAYS; i++) {
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, hh, mm, 0);
+    if (at <= now) continue;
+    if (r.workdays && (at.getDay() === 0 || at.getDay() === 6)) continue;
+    const e = data[formatDateKey(at)];
+    if (e && (e.start || e.end)) continue;
+    list.push({ id: REM_BASE + i, title: t('reminderTitle'), body: t('reminderBody'), schedule: { at, allowWhileIdle: true } });
+  }
+  if (list.length) { try { await P.schedule({ notifications: list }); } catch (e) {} }
+}
+
+$('privacyBtn').onclick = () => { closeMenu(); $('privacyModal').classList.add('open'); };
+$('privClose').onclick = () => $('privacyModal').classList.remove('open');
+$('privacyModal').onclick = e => { if (e.target.id === 'privacyModal') e.target.classList.remove('open'); };
+$('deleteAllBtn').onclick = () => {
+  closeMenu();
+  askConfirm(t('deleteConfirm'), ok => { if (!ok) return;
+  ['hoursData', 'hoursExpenses', 'hoursIncomes', 'hoursSavings', 'hoursTrades', 'hoursDebts', 'hoursSettings'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
+  data = {}; expenses = []; incomes = []; savings = []; trades = []; debts = [];
+  settings = normalizeSettings({});
+  document.documentElement.style.removeProperty('--accent');
+  applyCurrencyButtons(); applyAccent(); render();
+  toast(t('deleteDone'));
+  rescheduleReminders();
+  });
+};
+
+/* ============ Telegram Mini App ============ */
+function askConfirm(msg, cb) {
+  const TG = window.TGAPP;
+  if (TG && TG.isVersionAtLeast && TG.isVersionAtLeast('6.2')) {
+    try { TG.showConfirm(msg.length > 250 ? msg.slice(0, 247) + '…' : msg, ok => cb(!!ok)); return; } catch (e) {}
+  }
+  let ok = false; try { ok = confirm(msg); } catch (e) {}
+  cb(ok);
+}
+function tgColors() {
+  const TG = window.TGAPP; if (!TG) return;
+  const bg = getComputedStyle(document.body).getPropertyValue('--bg').trim() || getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  if (/^#[0-9a-f]{6}$/i.test(bg)) { try { TG.setHeaderColor(bg); TG.setBackgroundColor(bg); if (TG.setBottomBarColor) TG.setBottomBarColor(getComputedStyle(document.documentElement).getPropertyValue('--card').trim()); } catch (e) {} }
+}
+function anyModalOpen() { return document.querySelector('.modal.open'); }
+function tgBack() {
+  const TG = window.TGAPP; if (!TG || !TG.BackButton) return;
+  const need = anyModalOpen() || view === 'trade' || view === 'debts';
+  try { need ? TG.BackButton.show() : TG.BackButton.hide(); } catch (e) {}
+}
+function tgInit() {
+  const TG = window.TGAPP; if (!TG) return;
+  document.documentElement.classList.add('tg');
+  // У Telegram немає системних сповіщень і збереження файлів: ці пункти ховаємо
+  ['remRowBtn', 'exportRow', 'exportMenuBtn', 'pdfBtn', 'backupBtn'].forEach(id => { $(id).style.display = 'none'; });
+  document.querySelector('#settingsModal .rem-box').style.display = 'none';
+  $('settingsBtn').style.borderBottom = 'none';
+  const _render = render;
+  render = function () { _render(); $('exportRow').style.display = 'none'; };
+  try {
+    TG.BackButton.onClick(() => {
+      const m = anyModalOpen();
+      if (m) { m.classList.remove('open'); tgBack(); return; }
+      if (view === 'trade' || view === 'debts') { view = 'expenses'; render(); window.scrollTo(0, 0); }
+    });
+    TG.onEvent('themeChanged', () => { if (theme === 'auto') applyTheme(); else tgColors(); });
+    if (TG.isVersionAtLeast('7.7')) TG.disableVerticalSwipes();
+  } catch (e) {}
+  ['settingsModal', 'privacyModal', 'dayModal'].forEach(id => {
+    new MutationObserver(tgBack).observe($(id), { attributes: true, attributeFilter: ['class'] });
+  });
+  render();
+  tgColors();
+}
+
+/* ============ Init ============ */
+applyTheme();
+applyLang();
+applyCurrencyButtons();
+applyAccent();
+render();
+initBilling();
+rescheduleReminders();
+tgInit();
+});
+</script>
+
+</body>
+</html>
