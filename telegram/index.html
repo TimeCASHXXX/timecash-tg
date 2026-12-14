@@ -6,6 +6,11 @@
 <title>TimeCash</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
+/* Анонімна статистика відкриттів (GoatCounter, без cookie) */
+window.goatcounter = { no_onload: true, allow_frame: true };
+</script>
+<script async src="https://gc.zgo.at/count.js" data-goatcounter="https://timecash.goatcounter.com/count"></script>
+<script>
 /* ===== Telegram Mini App: хмарне сховище Telegram (CloudStorage) ===== */
 window.TGAPP = (window.Telegram && Telegram.WebApp && Telegram.WebApp.initData) ? Telegram.WebApp : null;
 (function () {
@@ -447,7 +452,7 @@ const i18n = {
     deleteAll: 'Видалити всі дані',
     deleteConfirm: 'Видалити ВСІ дані (години, доходи, витрати, налаштування)? Це неможливо скасувати.',
     deleteDone: 'Усі дані видалено',
-    privacyText: 'TimeCash зберігає всі ваші дані (години, доходи, витрати, налаштування) лише на вашому пристрої.\n\nДодаток не потребує облікового запису, не збирає, не передає третім особам і не продає жодних особистих даних.\n\nРезервні копії та звіти ви зберігаєте і надсилаєте самостійно. Видалення додатка або кнопка «Видалити всі дані» остаточно стирає ваші дані.',
+    privacyText: 'У Telegram-версії TimeCash ваші дані (години, доходи, витрати, налаштування) зберігаються в хмарному сховищі Telegram, прив’язаному до вашого акаунта. Бачите їх лише ви, розробник доступу до них не має.\n\nДодаток рахує анонімну статистику відкриттів (сервіс GoatCounter: країна, тип пристрою, звідки ви прийшли) без cookie і без особистих даних. Ми нічого не продаємо і не передаємо рекламодавцям.\n\nКнопка «Видалити всі дані» остаточно стирає ваші дані.',
     perHour: '/год',
     effectiveFrom: 'Діє з', rateHistory: 'Історія ставок', fromStart: 'з початку', rateHint: 'Порожня дата = діє з самого початку. Попередні дні лишаються зі старою ставкою.', rateSaved: 'Ставку збережено',
     tradeTitle: 'Торгівля',
@@ -504,7 +509,7 @@ const i18n = {
     deleteAll: 'Delete all data',
     deleteConfirm: 'Delete ALL data (hours, income, expenses, settings)? This cannot be undone.',
     deleteDone: 'All data deleted',
-    privacyText: 'TimeCash stores all your data (hours, income, expenses, settings) only on your device.\n\nThe app needs no account and does not collect, share with third parties or sell any personal data.\n\nYou save and send backups and reports yourself. Uninstalling the app or using "Delete all data" permanently erases your data.',
+    privacyText: 'In the Telegram version of TimeCash your data (hours, income, expenses, settings) is stored in Telegram Cloud Storage linked to your account. Only you can see it; the developer has no access to it.\n\nThe app counts anonymous opens (GoatCounter: country, device type, where you came from) with no cookies and no personal data. We sell nothing and share nothing with advertisers.\n\n"Delete all data" permanently erases your data.',
     perHour: '/h',
     effectiveFrom: 'Effective from', rateHistory: 'Rate history', fromStart: 'from the start', rateHint: 'Empty date = applies from the very beginning. Earlier days keep the old rate.', rateSaved: 'Rate saved',
     tradeTitle: 'Trade',
@@ -561,7 +566,7 @@ const i18n = {
     deleteAll: 'Удалить все данные',
     deleteConfirm: 'Удалить ВСЕ данные (часы, доходы, расходы, настройки)? Это нельзя отменить.',
     deleteDone: 'Все данные удалены',
-    privacyText: 'TimeCash хранит все ваши данные (часы, доходы, расходы, настройки) только на вашем устройстве.\n\nПриложению не нужна учётная запись, оно не собирает, не передаёт третьим лицам и не продаёт личные данные.\n\nРезервные копии и отчёты вы сохраняете и отправляете сами. Удаление приложения или кнопка «Удалить все данные» навсегда стирает ваши данные.',
+    privacyText: 'В Telegram-версии TimeCash ваши данные (часы, доходы, расходы, настройки) хранятся в облачном хранилище Telegram, привязанном к вашему аккаунту. Видите их только вы, у разработчика доступа к ним нет.\n\nПриложение считает анонимную статистику открытий (GoatCounter: страна, тип устройства, откуда вы пришли) без cookie и без личных данных. Мы ничего не продаём и не передаём рекламодателям.\n\nКнопка «Удалить все данные» навсегда стирает ваши данные.',
     perHour: '/ч',
     effectiveFrom: 'Действует с', rateHistory: 'История ставок', fromStart: 'с начала', rateHint: 'Пустая дата = действует с самого начала. Прошлые дни остаются по старой ставке.', rateSaved: 'Ставка сохранена',
     tradeTitle: 'Торговля',
@@ -618,7 +623,7 @@ const i18n = {
     deleteAll: 'Smazat všechna data',
     deleteConfirm: 'Smazat VŠECHNA data (hodiny, příjmy, výdaje, nastavení)? Nelze vrátit zpět.',
     deleteDone: 'Všechna data smazána',
-    privacyText: 'TimeCash ukládá všechna vaše data (hodiny, příjmy, výdaje, nastavení) pouze ve vašem zařízení.\n\nAplikace nevyžaduje účet a neshromažďuje, nesdílí s třetími stranami ani neprodává žádné osobní údaje.\n\nZálohy a výkazy ukládáte a odesíláte sami. Odinstalováním aplikace nebo tlačítkem „Smazat všechna data“ se vaše data trvale smažou.',
+    privacyText: 'V Telegram verzi TimeCash se vaše data (hodiny, příjmy, výdaje, nastavení) ukládají v cloudovém úložišti Telegramu propojeném s vaším účtem. Vidíte je jen vy, vývojář k nim nemá přístup.\n\nAplikace počítá anonymní otevření (GoatCounter: země, typ zařízení, odkud jste přišli) bez cookies a bez osobních údajů. Nic neprodáváme ani nesdílíme s inzerenty.\n\nTlačítko „Smazat všechna data“ vaše data trvale smaže.',
     perHour: '/h',
     effectiveFrom: 'Platí od', rateHistory: 'Historie sazeb', fromStart: 'od začátku', rateHint: 'Prázdné datum = platí od úplného začátku. Dřívější dny zůstanou se starou sazbou.', rateSaved: 'Sazba uložena',
     tradeTitle: 'Obchod',
@@ -675,7 +680,7 @@ const i18n = {
     deleteAll: 'Vymazať všetky údaje',
     deleteConfirm: 'Vymazať VŠETKY údaje (hodiny, príjmy, výdavky, nastavenia)? Nedá sa vrátiť späť.',
     deleteDone: 'Všetky údaje vymazané',
-    privacyText: 'TimeCash ukladá všetky vaše údaje (hodiny, príjmy, výdavky, nastavenia) iba vo vašom zariadení.\n\nAplikácia nevyžaduje účet a nezhromažďuje, nezdieľa s tretími stranami ani nepredáva žiadne osobné údaje.\n\nZálohy a výkazy ukladáte a odosielate sami. Odinštalovaním aplikácie alebo tlačidlom „Vymazať všetky údaje“ sa vaše údaje natrvalo vymažú.',
+    privacyText: 'V Telegram verzii TimeCash sa vaše údaje (hodiny, príjmy, výdavky, nastavenia) ukladajú v cloudovom úložisku Telegramu prepojenom s vaším účtom. Vidíte ich iba vy, vývojár k nim nemá prístup.\n\nAplikácia počíta anonymné otvorenia (GoatCounter: krajina, typ zariadenia, odkiaľ ste prišli) bez cookies a bez osobných údajov. Nič nepredávame ani nezdieľame s inzerentmi.\n\nTlačidlo „Vymazať všetky údaje“ vaše údaje natrvalo vymaže.',
     perHour: '/h',
     effectiveFrom: 'Platí od', rateHistory: 'História sadzieb', fromStart: 'od začiatku', rateHint: 'Prázdny dátum = platí od úplného začiatku. Skoršie dni zostanú so starou sadzbou.', rateSaved: 'Sadzba uložená',
     tradeTitle: 'Obchod',
@@ -732,7 +737,7 @@ const i18n = {
     deleteAll: 'Usuń wszystkie dane',
     deleteConfirm: 'Usunąć WSZYSTKIE dane (godziny, dochody, wydatki, ustawienia)? Tej operacji nie można cofnąć.',
     deleteDone: 'Wszystkie dane usunięte',
-    privacyText: 'TimeCash przechowuje wszystkie Twoje dane (godziny, dochody, wydatki, ustawienia) wyłącznie na Twoim urządzeniu.\n\nAplikacja nie wymaga konta i nie zbiera, nie udostępnia osobom trzecim ani nie sprzedaje żadnych danych osobowych.\n\nKopie zapasowe i raporty zapisujesz i wysyłasz samodzielnie. Odinstalowanie aplikacji lub przycisk „Usuń wszystkie dane” trwale usuwa Twoje dane.',
+    privacyText: 'W wersji TimeCash dla Telegrama Twoje dane (godziny, dochody, wydatki, ustawienia) są przechowywane w chmurze Telegrama powiązanej z Twoim kontem. Widzisz je tylko Ty, deweloper nie ma do nich dostępu.\n\nAplikacja liczy anonimowe otwarcia (GoatCounter: kraj, typ urządzenia, skąd przyszedłeś) bez plików cookie i bez danych osobowych. Niczego nie sprzedajemy ani nie przekazujemy reklamodawcom.\n\nPrzycisk „Usuń wszystkie dane” trwale usuwa Twoje dane.',
     perHour: '/h',
     effectiveFrom: 'Obowiązuje od', rateHistory: 'Historia stawek', fromStart: 'od początku', rateHint: 'Pusta data = obowiązuje od samego początku. Wcześniejsze dni zachowują starą stawkę.', rateSaved: 'Stawka zapisana',
     tradeTitle: 'Handel',
@@ -1978,6 +1983,22 @@ function tgBack() {
   const need = anyModalOpen() || view === 'trade' || view === 'debts';
   try { need ? TG.BackButton.show() : TG.BackButton.hide(); } catch (e) {}
 }
+function tgStats(TG) {
+  let src = 'direct';
+  try { src = (TG.initDataUnsafe && TG.initDataUnsafe.start_param) || 'direct'; } catch (e) {}
+  src = String(src).toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32) || 'direct';
+  let tries = 0;
+  (function send() {
+    const gc = window.goatcounter;
+    if (gc && typeof gc.count === 'function') {
+      try {
+        gc.count({ path: '/open', title: 'Open TimeCash' });
+        gc.count({ path: 'src-' + src, title: 'Source: ' + src, event: true });
+      } catch (e) {}
+    } else if (++tries < 40) setTimeout(send, 500);
+  })();
+}
+
 function tgInit() {
   const TG = window.TGAPP; if (!TG) return;
   document.documentElement.classList.add('tg');
@@ -2001,6 +2022,7 @@ function tgInit() {
   });
   render();
   tgColors();
+  tgStats(TG);
 }
 
 /* ============ Init ============ */
